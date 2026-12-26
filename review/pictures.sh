@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # pictures.sh <folder made by gather.sh>: the pictures of the screens that the project's CI took of this change, in pictures/.
-# Only for a project that says where they are: "pictures": {"workflow": "ci.yml", "artifact": "e2e-shots"} in .github/claude-review.json.
+# Only for a project that says where they are: "pictures": {"workflow": "ci.yml", "artifact": "e2e-shots*"} in .github/claude-review.json (* for several bundles).
 # The change's code never runs here: CI runs it, without any secret. No pictures is not a failure: pictures.txt says why, and the review
 # says it too. Needs PROJECT, REPO, HEAD and GH_TOKEN.
 set -euo pipefail
@@ -35,7 +35,7 @@ done
 [ "${state:-}" = completed ] || none "CI was not finished in time"
 
 got=$(mktemp -d)
-gh run download "$run" -R "$REPO" -n "$artifact" -D "$got" 2> /dev/null || none "CI kept none (it stopped before the screens)"
+gh run download "$run" -R "$REPO" -p "$artifact" -D "$got" 2> /dev/null || none "CI kept none (it skipped the screens, or stopped before them)"
 # Plain pictures only: names are kept simple, links are left out.
 find "$got" -type f -name '*.png' -size -5M | while read -r f; do
   cp "$f" "$work/pictures/$(basename "$f" | tr -cd 'A-Za-z0-9._-')"

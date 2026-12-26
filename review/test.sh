@@ -93,6 +93,30 @@ is "and none for one that is kept" "$(plan | jq -c '.since | has("saved-data")')
 says "$screen" error '' "$all"
 is "no answer is not a last answer" "$(plan | jq -c .since)" '{}'
 rm -f "$tmp"/statuses/*
+g checkout -q -b byword "$base"; put apps/web/src/lib/zoom.ts 'const d = localStorage.x'; word=$(save)
+put apps/web/src/lib/zoom.ts 'touched(true)'; export HEAD=$(save)
+says "$word" success '' saved-data
+is "a file it was given for a word moved on another line: asked again" "$(plan | jq -c '.run | index("saved-data") != null')" true
+put docs/GUIDE.md d; export HEAD=$(save)
+says "$HEAD" success '' saved-data; put docs/GUIDE.md e; export HEAD=$(save)
+is "that file didn't move: kept" "$(plan | jq -c '[.kept[].key] | index("saved-data") != null')" true
+rm -f "$tmp"/statuses/*
+printf 'a\ntouched(true)\n' > "$repo/apps/web/src/lib/zoom.ts"; export HEAD=$(save)
+is "the word is gone and it never spoke: not asked" "$(plan | jq -c '.run | index("saved-data")')" null
+says "$word" failure '' saved-data
+is "it had asked for changes: asked again, though the word is gone" "$(plan | jq -c '.run | index("saved-data") != null')" true
+bash "$here/gather.sh" "$tmp/nosubject" saved-data > /dev/null 2>&1
+is "and it gets all the files" "$(xargs < "$tmp/nosubject/yours.txt")" "apps/web/src/lib/zoom.ts docs/GUIDE.md"
+says "$HEAD" error '' saved-data
+is "asked again until it answers" "$(plan | jq -c '.run | index("saved-data") != null')" true
+says "$HEAD" success '' saved-data
+is "it said yes: done" "$(plan | jq -c '.run | index("saved-data")')" null
+for i in $(seq 700); do put "newthing/a-folder-with-quite-a-long-name/file-number-$i.zig" a; done; many=$(save)
+says "$many" success '' "$(jq -r '[.reviewers[].key] | join(" ")' "$here/default.json")"; put docs/GUIDE.md f; export HEAD=$(save)
+is "a second push to a very large change still gets its plan" "$(plan | jq '.run + .kept | length')" "$(jq '.reviewers | length' "$here/default.json")"
+put supabase/functions/x/deno.json '"a": "jsr:@b/c"'; deno=$(save)
+is "a package of a server function calls the reviewer of packages" "$(pick "$HEAD" "$deno" | jq 'index("delivery") != null')" true
+rm -f "$tmp"/statuses/*
 
 # --- What is gathered ---
 g checkout -q main; put CLAUDE.md PROJECT-RULE; put x/package-lock.json '  "version": "1"'; save > /dev/null; g update-ref refs/remotes/origin/main main

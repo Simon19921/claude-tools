@@ -3,6 +3,7 @@
 # same change always gets the same ones.
 #   select.sh pick <from> <to>          ["security", ...]
 #   select.sh files <from> <to> <key>   the files that this reviewer must read, one a line
+#   select.sh all <from> <to>           {"security": ["file", ...], ...}: the files of every reviewer
 # A file belongs to a reviewer when its path is in the reviewer's "files", or when one of its changed lines has one of the "words".
 # "always": called by every change. A file that no list knows, or outside the project's "places" when it gives them (a new folder), belongs to
 # all of them, so nothing new goes in without being looked at. Needs PROJECT.
@@ -35,5 +36,6 @@ belongs=$(jq -nc --rawfile names "$names" --rawfile lines "$lines" --slurpfile c
 
 case $1 in
   pick) jq -c 'to_entries | map(select(.value.always or (.value.files | length > 0)) | .key)' <<< "$belongs" ;;
+  all) jq -c 'map_values(.files)' <<< "$belongs" ;;
   files) jq -r --arg key "$4" '.[$key].files[]' <<< "$belongs" ;;
 esac

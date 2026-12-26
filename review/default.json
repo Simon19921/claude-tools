@@ -41,8 +41,8 @@
     },
     {
       "key": "delivery", "title": "Going live and outside services",
-      "files": "^\\.github/|^android/|^ios/|package(-lock)?\\.json$|^wrangler|vite\\.config|(^|/)public/|\\.env|^\\.nvmrc$|^\\.git(ignore|attributes)$|^LICENSE|\\.sh$|(^|/)(manifest|capacitor\\.config)[^/]*$",
-      "words": "https?://"
+      "files": "^\\.github/|^android/|^ios/|package(-lock)?\\.json$|(^|/)deno\\.(json|lock)$|^wrangler|vite\\.config|(^|/)public/|\\.env|^\\.nvmrc$|^\\.git(ignore|attributes)$|^LICENSE|\\.sh$|(^|/)(manifest|capacitor\\.config)[^/]*$",
+      "words": "https?://|\\b(npm|jsr):"
     },
     {
       "key": "claude-files", "title": "Instructions for Claude",
