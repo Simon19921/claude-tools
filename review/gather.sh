@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# gather.sh <folder to make> <reviewer>
+# Puts everything one reviewer reads in one folder: the change, the code after it, the discussion,
+# and main's own rules. Needs PROJECT, REPO, NUMBER, HEAD and GH_TOKEN.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/common.sh"
+main=$(realpath "$PROJECT") work=$1 reviewer=$2
+mkdir -p "$work"
+work=$(realpath "$work")
+
+fetch "$main" "$BRANCH" "$HEAD"
+# Links are written as plain files, so none can point outside the folder.
+git -C "$main" -c core.symlinks=false worktree add -q --detach "$work/code" "$HEAD"
+if [ -f "$main/CLAUDE.md" ]; then cp "$main/CLAUDE.md" "$work/RULES.md"; else echo "This project has no CLAUDE.md." > "$work/RULES.md"; fi
+
+base=$(git -C "$main" merge-base "origin/$BRANCH" "$HEAD")
+git -C "$main" log --reverse --format='%h %s%n%b' "$base..$HEAD" > "$work/commits.txt"
+git -C "$main" -c core.quotePath=false diff --name-only --no-renames "$base" "$HEAD" > "$work/names.txt"
+bash "$here/select.sh" files "$reviewer" < "$work/names.txt" > "$work/yours.txt"
+git -C "$main" diff --stat=200 "$base" "$HEAD" > "$work/files.txt"
+# The lock file is thousands of lines: only which packages come in, and from where.
+git -C "$main" diff "$base" "$HEAD" -- . ':(exclude)*package-lock.json' > "$work/change.diff"
+git -C "$main" diff -U0 "$base" "$HEAD" -- '*package-lock.json' |
+  { grep -E '^[+-] +"(node_modules/.*|version|resolved|hasInstallScript)":' || true; } > "$work/packages.txt"
+
+# On a public repo anyone can comment: keep only the owner and the reviewer (GitHub app
+# "Second Look Reviewer"; github-actions when the app can't be used).
+known='select((.user.login | IN("second-look-reviewer[bot]", "github-actions[bot]")) or .author_association == "OWNER")'
+{
+  gh api "repos/$REPO/pulls/$NUMBER" --jq '"# \(.title)\n\n\(.body // "")\n"'
+  gh api "repos/$REPO/pulls/$NUMBER/reviews?per_page=100" \
+    --jq ".[] | $known | \"## Review by \(.user.login) on \(.commit_id[0:7]), \(.submitted_at)\n\n\(.body)\n\""
+  gh api "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+    --jq ".[] | $known | \"## Comment by \(.user.login), \(.created_at)\n\n\(.body)\n\""
+  gh api "repos/$REPO/pulls/$NUMBER/comments?per_page=100" \
+    --jq ".[] | $known | \"## Comment by \(.user.login) on \(.path), \(.created_at)\n\n\(.body)\n\""
+} | sed '/^<details><summary>What was checked/,/<\/details>$/d' > "$work/discussion.md" # their long lists are not needed again
+
+# Do the project's reviewers still fit together after this change?
+[ "$reviewer" != claude-files ] || bash "$here/check.sh" "$work/code" > "$work/reviewers-check.txt" 2>&1 || true
+if project_config | jq -e --arg key "$reviewer" '.pictures and any(.reviewers[]; .key == $key and .pictures)' > /dev/null; then
+  bash "$here/pictures.sh" "$work"
+fi

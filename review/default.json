@@ -1,0 +1,61 @@
+{
+  "about": "",
+  "words_in": ["."],
+  "words_not_in": ["*.md", "*.test.*", "*package-lock.json"],
+  "tests": "\\.(test|spec)\\.|(^|/)(tests?|e2e|__tests__)/",
+  "reviewers": [
+    {
+      "key": "security", "title": "Security and privacy",
+      "files": "^\\.github/|package(-lock)?\\.json$|(^|/)\\.env|(^|/)(server|api|functions|auth|migrations)/|\\.sql$|(^|/)AndroidManifest\\.xml$|^\\.claude/.*\\.(sh|mjs|js|py)$",
+      "words": "fetch\\(|localStorage|sessionStorage|indexedDB|innerHTML|href=|window\\.open|location\\.|postMessage|token|secret|password|api.?key|\\beval\\("
+    },
+    {
+      "key": "saved-data", "title": "Saved data",
+      "files": "(^|/)(migrations|storage|state|store|save|saves)/|(save|storage|persist|migrat)[^/]*\\.\\w+$",
+      "words": "localStorage|indexedDB|upsert|insert|delete|\\bsave\\w*\\(|\\bload\\w*\\(|JSON\\.parse|version"
+    },
+    {
+      "key": "screens", "title": "Screens and ease of use", "pictures": true,
+      "files": "\\.(css|scss|tsx|jsx|vue|svelte|html|tscn)$|(^|/)(components|pages|screens|ui|assets)/",
+      "words": "className"
+    },
+    {
+      "key": "accessibility", "title": "Accessibility", "pictures": true,
+      "files": "\\.(css|scss|tsx|jsx|vue|svelte|html)$",
+      "words": "aria-|role=|focus|tabIndex|onClick|onPointer|onTouch"
+    },
+    {
+      "key": "performance", "title": "Speed and free limits",
+      "files": "\\.(ts|tsx|js|jsx|mjs|vue|svelte|py|go|rs|java|kt|cs|gd|sql)$|package\\.json$|vite\\.config|(^|/)(assets|public)/",
+      "words": "setInterval|setTimeout|requestAnimationFrame|addEventListener"
+    },
+    {
+      "key": "tests", "title": "Tests and checks",
+      "files": "\\.(ts|tsx|js|jsx|mjs|vue|svelte|py|go|rs|java|kt|cs|gd|sql|sh)$|eslint|tsconfig|package\\.json$|^\\.github/",
+      "words": "\\.skip\\(|\\.only\\(|eslint-disable|@ts-(ignore|expect-error)"
+    },
+    {
+      "key": "code-health", "title": "The code itself",
+      "files": "\\.(ts|tsx|js|jsx|mjs|vue|svelte|py|go|rs|java|kt|cs|gd|sql|sh|css|scss)$|^\\.github/workflows/",
+      "words": ""
+    },
+    {
+      "key": "delivery", "title": "Going live and outside services",
+      "files": "^\\.github/|^android/|^ios/|package(-lock)?\\.json$|^wrangler|vite\\.config|(^|/)public/|\\.env|^\\.nvmrc$|^\\.git(ignore|attributes)$|^LICENSE|\\.sh$|(^|/)(manifest|capacitor\\.config)[^/]*$",
+      "words": "https?://"
+    },
+    {
+      "key": "claude-files", "title": "Instructions for Claude",
+      "files": "(^|/)CLAUDE\\.md$|^\\.claude/|^\\.github/claude-review|^\\.github/workflows/claude-",
+      "words": ""
+    },
+    {
+      "key": "results", "title": "Right results, whole change", "always": true,
+      "files": ".", "words": ""
+    },
+    {
+      "key": "rules", "title": "Owner's rules and documents", "always": true,
+      "files": "\\.(md|txt)$|^docs/|^LICENSE|^\\.env\\.example$", "words": ""
+    }
+  ]
+}
