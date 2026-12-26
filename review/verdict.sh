@@ -11,7 +11,8 @@ folder=$1
 list=$(mktemp)
 project_config | jq -c .reviewers > "$list"
 
-say() { printf '%s\n\n' "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"; }
+# In the log too: a Claude session can read that, not the summary.
+say() { printf '%s\n\n' "$1" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 status() { # <context> <state> <description>
   if [ "${DRY_RUN:-}" = true ]; then say "Status **$1**: $2 ($3)"; return; fi
   gh api "repos/$REPO/statuses/$HEAD" -f state="$2" -f context="$1" -f description="${3:0:140}" -f target_url="$RUN_URL" > /dev/null < /dev/null
@@ -51,6 +52,7 @@ done | jq -sc . > "$all"
 count() { jq --arg said "$1" '[.[] | select(.said == $said)] | length' "$all"; }
 titles() { jq -r --arg said "$1" '[.[] | select(.said == $said) | .title] | join(", ")' "$all"; }
 missing=$(count missing) changes=$(count changes) approved=$(count approved)
+jq -r '.[] | "\(.title): \(.said)"' "$all"
 
 body=$(jq -r --argjson plan "$PLAN" --slurpfile list "$list" '
   def line: tostring | gsub("\\s*\n\\s*"; " ");

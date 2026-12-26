@@ -6,7 +6,7 @@ What Claude uses in all of my projects, kept in one place: a fix here reaches ev
 | --- | --- |
 | The reviewers of pull requests (`review/`) | Built, on trial with the kitchen app |
 | The general instructions for Claude (`shared/CLAUDE.md`) | In use |
-| General skills and agents, as a Claude plugin | Not started |
+| General skills and agents, as a Claude plugin (`plugins/my/`) | Built. The kitchen app keeps its own versions until it has switched |
 
 ## The reviewers
 
@@ -68,6 +68,18 @@ This file adds to them, and wins where the two differ.
 ```bash
 mkdir -p ~/.claude && curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/Simon19921/claude-tools/main/shared/CLAUDE.md -o ~/.claude/CLAUDE.md || true
 ```
+
+## The plugin
+
+Skills `/my:ship`, `/my:status`, `/my:waiting-for-me`, `/my:archive-sessions`, `/my:big-pass`, and 15 agents (bug hunter, fixer, one specialist for each kind of review, source reader, idea scout).
+They hold nothing special to one project: they read that in its `CLAUDE.md`. They give no right to merge. Where a project has its own version of a skill, its own is used.
+
+**Add it once,** for all sessions:
+1. Open [Claude's plugin settings](https://claude.ai/customize/plugins) and choose to add a marketplace from GitHub.
+2. Enter `Simon19921/claude-tools`, then install the plugin **my**.
+3. Start a new session: typing `/my:` lists the skills.
+
+`CLAUDE.md` can't be in a plugin: the shared rules are in `shared/`.
 
 ## Changing something here
 

@@ -1,0 +1,8 @@
+{
+  "name": "claude-tools",
+  "description": "What Claude uses in all of the owner's projects",
+  "owner": { "name": "Simon19921" },
+  "plugins": [
+    { "name": "my", "source": "./plugins/my", "description": "General skills and agents: ship, status, what waits for the owner, archive sessions, one big pass, and a specialist for each kind of review" }
+  ]
+}

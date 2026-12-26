@@ -20,3 +20,5 @@ jobs:
       - run: shellcheck -S warning -x -P review review/*.sh
       - run: bash review/check.sh
       - run: bash review/test.sh
+      - run: npx --yes @anthropic-ai/claude-code@2.1.357 plugin validate .
+      - run: npx --yes @anthropic-ai/claude-code@2.1.357 plugin validate plugins/my
