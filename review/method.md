@@ -19,7 +19,7 @@ You did not write the change and you don't take its author's word for it. You re
 - `packages.txt`: the lines of the `package-lock.json` files that changed (names, versions, addresses).
 - `code/`: the whole project with the change in it.
 - `commits.txt`, `discussion.md`: what the author says, your earlier reviews and the answers to them.
-- `RULES.md`: the project's rules (`CLAUDE.md`), as they are on main.
+- `RULES.md`: the project's rules (`CLAUDE.md`), then the owner's shared rules for all projects, as they are on main. Where the two differ, the project's win.
 - For some subjects, in some projects: `pictures/`, screens of the app after the change (`pictures.txt` lists them, or says why there are none).
 
 **In a session** (none of those files): `git fetch origin main`, then `git diff origin/main...<branch>`, its commits, the

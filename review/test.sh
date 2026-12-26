@@ -87,6 +87,15 @@ is "its own files moved: asked again" "$(plan | jq -c '.run | index("screens") !
 is "nothing of its subject moved: kept" "$(plan | jq -c '[.kept[].key] | index("saved-data") != null')" true
 rm -f "$tmp"/statuses/*
 
+# --- What is gathered ---
+g checkout -q main; put CLAUDE.md PROJECT-RULE; put x/package-lock.json '  "version": "1"'; save > /dev/null; g update-ref refs/remotes/origin/main main
+g checkout -q -b change; put CLAUDE.md CHANGED-RULE; put a.ts code; put x/package-lock.json '  "version": "2"'; export HEAD=$(save)
+g checkout -q main
+bash "$here/gather.sh" "$tmp/gathered" results > /dev/null 2>&1
+is "the rules are main's, then the shared ones" "$(for w in PROJECT-RULE CHANGED-RULE '^# Shared rules'; do grep -c "$w" "$tmp/gathered/RULES.md" || true; done | xargs)" "1 0 1"
+is "the change and its files" "$(xargs < "$tmp/gathered/yours.txt") $(grep -c '^+code' "$tmp/gathered/change.diff")" "CLAUDE.md a.ts x/package-lock.json 1"
+is "a lock file only as its packages" "$(grep -c '"version": "2"' "$tmp/gathered/packages.txt") $(grep -c '"version"' "$tmp/gathered/change.diff" || true)" "1 0"
+
 # --- What a reviewer is told ---
 cat > "$tmp/bin/claude" <<'CL'
 #!/usr/bin/env bash

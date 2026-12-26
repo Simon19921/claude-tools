@@ -13,6 +13,8 @@ fetch "$main" "$BRANCH" "$HEAD"
 # Links are written as plain files, so none can point outside the folder.
 git -C "$main" -c core.symlinks=false worktree add -q --detach "$work/code" "$HEAD"
 if [ -f "$main/CLAUDE.md" ]; then cp "$main/CLAUDE.md" "$work/RULES.md"; else echo "This project has no CLAUDE.md." > "$work/RULES.md"; fi
+# The owner's general rules, for all projects.
+printf '\n\n' | cat - "$here/../shared/CLAUDE.md" >> "$work/RULES.md"
 
 base=$(git -C "$main" merge-base "origin/$BRANCH" "$HEAD")
 git -C "$main" log --reverse --format='%h %s%n%b' "$base..$HEAD" > "$work/commits.txt"
