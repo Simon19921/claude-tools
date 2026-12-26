@@ -1,7 +1,7 @@
 # Shared rules for all my projects
 
 General rules of the owner, the same in every project. Their only copy is
-[claude-tools, `shared/CLAUDE.md`](https://github.com/Simon19921/claude-tools/blob/main/shared/CLAUDE.md): change them there, never copy them into a project.
+[claude-tools, `shared/CLAUDE.md`](https://github.com/Simon19921/claude-tools/blob/main/shared/CLAUDE.md): change them there, after showing the owner the new text. A project repeats one only when its reviewers or helpers must see it even if this file can't be read.
 A project's own `CLAUDE.md` adds to them, and wins where the two differ. Nothing here gives the right to merge, publish, delete or spend: only the project's file or the owner does.
 
 ## Resume by itself after a usage limit
@@ -31,12 +31,12 @@ A session that has run out of tokens can do nothing, not even plan its return. S
 The main session plans, coordinates and reviews. Sonnet subagents do the programming, investigating and digging. This is a standing request from the owner to use subagents: no need to ask each time.
 - **Pass `model: "sonnet"`** when starting a subagent that doesn't set its own model, including Explore and web-fetch: without it they run on the main session's model. Use `model: "opus"` only for an independent review of risky work. An agent that sets its own model keeps it: don't pass one.
 - **Delegate** when a task is well defined and sizeable: building a feature part, writing tests, searching many files, reading docs or logs, web research.
-- **Do it directly** when it is small (a few edits, one known file, a quick command) or when most of the needed context is already in the main session.
-- **Run several at once** when tasks are independent: start them in the same message, usually 2 to 4. Two agents never edit the same files: split by file, or give each `isolation: "worktree"`. Shared files are edited by one agent or by the main session.
+- **Do it directly** when it is small (a few edits, one known file, a quick command) or when most of the needed context is already in the main session. A subagent starts cold, so briefing it would cost more than the work.
+- **Run several at once** when tasks are independent: start them in the same message, usually 2 to 4, more only if the work really splits that far. Two agents never edit the same files: split by file, or give each `isolation: "worktree"`. Shared files are edited by one agent or by the main session.
 - **Brief each one fully:** goal, files to read and change, rules that apply, what "done" means, which checks to run. Ask for a short report: what changed, the check results, what is unsure. No file dumps.
 - **Review before accepting:** the main session reads the actual diff, not only the report, and runs the checks itself. For research, it checks the claims the decision rests on. Read security, login, saved data, AI prompts and anything that deletes data line by line.
 - **If a subagent gets it wrong twice**, the main session takes the task over.
-- **Subagents never** push, merge, deploy, change settings or secrets, or contact anyone.
+- **Subagents never** push, merge, deploy, change settings or secrets, or contact anyone. The main session does that, under the project's approval rules.
 
 ## New subject, new session
 One session, one subject, so its context stays small. When the owner brings a new feature, a big fix or an idea to build in a session that is working on something else, or has already finished something else, start it in a new session. No need to ask each time.
