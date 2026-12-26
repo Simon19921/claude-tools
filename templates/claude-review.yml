@@ -19,7 +19,7 @@ permissions: {}
 
 concurrency:
   group: claude-review-${{ inputs.pr || 'again' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }} # the hourly one waits for its answers
 
 jobs:
   review:

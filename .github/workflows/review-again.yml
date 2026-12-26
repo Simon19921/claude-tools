@@ -1,6 +1,6 @@
 name: Review again (shared)
 
-# Asks for a new review of each open pull request left without an answer (usage limit, expired token, a run that was lost).
+# Asks for a new review, one at a time and oldest first, of each open pull request left without an answer (usage limit, expired token, a run that was lost).
 # Called on a schedule by a project's claude-review.yml (templates/).
 
 on:
@@ -15,7 +15,7 @@ permissions: {}
 jobs:
   again:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 240 # waits for each review it asks for, one after the other
     permissions:
       actions: write
       contents: read

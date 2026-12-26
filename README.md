@@ -4,7 +4,7 @@ What Claude uses in all of my projects, kept in one place: a fix here reaches ev
 
 | Part | State |
 | --- | --- |
-| The reviewers of pull requests (`review/`) | Built, on trial with the kitchen app |
+| The reviewers of pull requests (`review/`) | Tried for real on the kitchen app; in the idle game; the kitchen app switches next |
 | The general instructions for Claude (`shared/CLAUDE.md`) | In use |
 | General skills and agents, as a Claude plugin (`plugins/my/`) | Built. The kitchen app keeps its own versions until it has switched |
 
@@ -15,6 +15,7 @@ Independent Claudes read each pull request, one for each subject it touches, and
 - **Shared, here:** the method (`review/method.md`), 11 subjects (`review/subjects/`), what earlier reviews taught (`review/lessons.md`), which files call which reviewer (`review/default.json`), and the scripts.
 - **In each project:** two small workflow files that call this repo, and only if needed, what is special there.
 - **What runs is never the pull request's own version:** the scripts come from `main` here, the project's settings and rules from its own `main`.
+- **To use less of the owner's plan** (their choices, 2026-12-26): Opus at medium effort; a review starts 3 minutes after the last push; an approval is kept while nothing of its subject changes; a second look starts from what changed since the last answer; after a usage limit, waiting reviews are asked again one at a time.
 - **A change here acts on every project at once,** and this code is given their Claude token. Nobody but the owner should be able to push here.
 
 ### Add them to a project
@@ -46,6 +47,7 @@ Minutes are counted in the project that calls: free if it is public. In a privat
 - `reviewers`: only these look, in this order. What isn't said is taken from `review/default.json`. Without this list, all 11 shared ones look, each when its files or words change. Keep `results`: it is the one that reads every file.
 - A reviewer's own points for the project: `.claude/skills/my-review-<key>/SKILL.md`, with a table of at least 4 lines `` | `name` | what to look for | `` for a new subject. They are added to the shared ones and win when the two differ. Its lessons: `LESSONS.md` beside it.
 - `pictures`: where the project's CI keeps pictures of its screens (an artifact of PNG files).
+- `places`: a pattern of the folders and files the project knows. Anything elsewhere calls every reviewer.
 - `words_in`, `words_not_in`, `tests`: see `review/default.json`.
 
 Check a project's settings: `bash review/check.sh <project folder>`.

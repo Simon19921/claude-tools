@@ -19,12 +19,22 @@ printf '\n\n' | cat - "$here/../shared/CLAUDE.md" >> "$work/RULES.md"
 base=$(git -C "$main" merge-base "origin/$BRANCH" "$HEAD")
 git -C "$main" log --reverse --format='%h %s%n%b' "$base..$HEAD" > "$work/commits.txt"
 git -C "$main" -c core.quotePath=false diff --name-only --no-renames "$base" "$HEAD" > "$work/names.txt"
-bash "$here/select.sh" files "$reviewer" < "$work/names.txt" > "$work/yours.txt"
+bash "$here/select.sh" files "$base" "$HEAD" "$reviewer" > "$work/yours.txt"
 git -C "$main" diff --stat=200 "$base" "$HEAD" > "$work/files.txt"
 # The lock file is thousands of lines: only which packages come in, and from where.
 git -C "$main" diff "$base" "$HEAD" -- . ':(exclude)*package-lock.json' > "$work/change.diff"
 git -C "$main" diff -U0 "$base" "$HEAD" -- '*package-lock.json' |
   { grep -E '^[+-] +"(node_modules/.*|version|resolved|hasInstallScript)":' || true; } > "$work/packages.txt"
+
+# A second look (method.md): what changed since this reviewer's last yes or no (SINCE, from plan.sh), in the files of the change.
+# Not when that commit is no longer in the branch (rewritten history): then everything is read again.
+if [[ "${SINCE:-}" =~ ^[0-9a-f]{40}$ ]] && git -C "$main" merge-base --is-ancestor "$SINCE" "$HEAD" 2> /dev/null; then
+  mapfile -t ours < <(grep -v 'package-lock\.json$' "$work/names.txt" || true)
+  if [ "${#ours[@]}" -gt 0 ]; then
+    git -C "$main" -c core.quotePath=false diff "$SINCE" "$HEAD" -- "${ours[@]/#/:(literal)}" > "$work/since.diff"
+    echo "Your last answer was on ${SINCE:0:7}. since.diff: what changed since, in the files of this change." > "$work/since.txt"
+  fi
+fi
 
 # On a public repo anyone can comment: keep only the owner and the reviewer (GitHub app
 # "Second Look Reviewer"; github-actions when the app can't be used).
