@@ -1,0 +1,22 @@
+name: Check
+
+# The scripts and texts of the shared reviewers. No Claude and no secret here.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: shellcheck -S warning -x -P review review/*.sh
+      - run: bash review/check.sh
+      - run: bash review/test.sh

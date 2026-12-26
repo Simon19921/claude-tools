@@ -1,0 +1,213 @@
+name: Review (shared)
+
+# The reviewers of pull requests, for every project: a project calls this with the small file templates/claude-review.yml.
+# Independent Claudes read the change, one for each subject it touches, and approve it or ask for changes. When all of them approve, the commit gets
+# the status "Claude approval", which a project can require before merging. The status is written only here, so anything that goes wrong (no answer,
+# usage limit, cancelled run) leaves the pull request not approved.
+#
+# It runs in the project that calls it: with that project's rights, secrets and minutes. The scripts, method and subjects come from this repo; the
+# project's settings, rules and own review skills from its main branch. Nothing comes from the change, whose code is only read, never run.
+# Drafts and pull requests from forks get no review, so no approval.
+
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: string
+      app_client_id:
+        description: GitHub app that signs the reviews. Without it, they are posted as github-actions
+        type: string
+        default: ''
+      status:
+        description: Name of the status that says approved or not
+        type: string
+        default: Claude approval
+      dry_run:
+        description: Writes nothing on the pull request, only in the run's summary. Also reads drafts
+        type: boolean
+        default: false
+      config_ref:
+        description: "For a trial only: the project's branch to read settings and rules from, in place of its main branch"
+        type: string
+        default: ''
+      tools_ref:
+        description: "For a trial only: the branch of claude-tools"
+        type: string
+        default: main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: # made with `claude setup-token`, lasts one year. Uses the owner's Claude plan, no API bill
+        required: true
+      REVIEWER_APP_PRIVATE_KEY:
+        required: false
+
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  BRANCH: ${{ github.event.repository.default_branch }}
+  STATUS: ${{ inputs.status }}
+  DRY_RUN: ${{ inputs.dry_run }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  PROJECT: project
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      head: ${{ steps.pr.outputs.head }}
+      review: ${{ steps.pr.outputs.review }}
+      plan: ${{ steps.plan.outputs.plan }}
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - name: Find the pull request
+        id: pr
+        env:
+          NUMBER: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::Not a pull request number"; exit 1; }
+          gh api "repos/$REPO/pulls/$NUMBER" > pr.json
+          head=$(jq -r .head.sha pr.json)
+          review=$(jq -r '.state == "open" and ((.draft | not) or env.DRY_RUN == "true") and .base.ref == env.BRANCH and .head.repo.full_name == env.REPO' pr.json)
+          { echo "number=$NUMBER"; echo "head=$head"; echo "review=$review"; } >> "$GITHUB_OUTPUT"
+          if [ "$review" != true ]; then
+            echo "Not reviewed: closed, a draft, from a fork, or not to $BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [ "$DRY_RUN" = true ] || gh api "repos/$REPO/statuses/$head" -f state=pending -f context="$STATUS" \
+            -f description="Claude is reading the change" -f target_url="$RUN_URL" > /dev/null
+      - uses: actions/checkout@v7
+        if: steps.pr.outputs.review == 'true'
+        with:
+          ref: ${{ inputs.config_ref || github.event.repository.default_branch }}
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.pr.outputs.review == 'true'
+        with:
+          repository: Simon19921/claude-tools
+          ref: ${{ inputs.tools_ref }}
+          path: tools
+          persist-credentials: false
+      - name: Choose the reviewers
+        id: plan
+        if: steps.pr.outputs.review == 'true'
+        env:
+          HEAD: ${{ steps.pr.outputs.head }}
+        run: |
+          set -euo pipefail
+          plan=$(bash tools/review/plan.sh)
+          { echo "plan=$plan"; echo "run=$(jq -c .run <<< "$plan")"; } >> "$GITHUB_OUTPUT"
+          jq -r '"Asked: \(.run | join(", "))\n\nApproval kept: \(.kept | map(.key) | join(", "))\n"' <<< "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # One for each subject, side by side. Reads only: this job has no right to write anything on GitHub.
+  review:
+    needs: start
+    if: needs.start.outputs.review == 'true' && needs.start.outputs.run != '[]'
+    name: ${{ matrix.reviewer }}
+    strategy:
+      # One without an answer doesn't stop the others.
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        reviewer: ${{ fromJSON(needs.start.outputs.run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      actions: read # the pictures of the screens that the project's CI took
+      contents: read
+      pull-requests: read
+      issues: read
+    env:
+      NUMBER: ${{ needs.start.outputs.number }}
+      HEAD: ${{ needs.start.outputs.head }}
+      REVIEWER: ${{ matrix.reviewer }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.config_ref || github.event.repository.default_branch }}
+          path: project
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Simon19921/claude-tools
+          ref: ${{ inputs.tools_ref }}
+          path: tools
+          persist-credentials: false
+      - name: Gather the change
+        run: bash tools/review/gather.sh work "$REVIEWER"
+      - name: Install Claude Code
+        run: npm install --prefix "$RUNNER_TEMP/claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.357
+      - name: Review
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Claude needs no GitHub access: everything was gathered above.
+          GH_TOKEN: ''
+        run: |
+          set -euo pipefail
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::Missing secret CLAUDE_CODE_OAUTH_TOKEN"; exit 1; }
+          PATH="$RUNNER_TEMP/claude/node_modules/.bin:$PATH" bash tools/review/review.sh work "$REVIEWER" > "$REVIEWER.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: answer-${{ matrix.reviewer }}
+          path: ${{ matrix.reviewer }}.json
+          retention-days: 3
+          overwrite: true
+
+  verdict:
+    needs: [start, review]
+    if: ${{ !cancelled() && needs.start.outputs.review == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # the answers of this run
+      contents: read
+      pull-requests: write
+      statuses: write
+    env:
+      NUMBER: ${{ needs.start.outputs.number }}
+      HEAD: ${{ needs.start.outputs.head }}
+      PLAN: ${{ needs.start.outputs.plan }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.config_ref || github.event.repository.default_branch }}
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Simon19921/claude-tools
+          ref: ${{ inputs.tools_ref }}
+          path: tools
+          persist-credentials: false
+      # Only a name: the status, which is what counts, is still written by this workflow.
+      - name: Sign as the GitHub app
+        id: app
+        if: inputs.app_client_id != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+      - name: Approve or ask for changes
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          # None at all when nobody answered: verdict.sh says so.
+          gh run download "$GITHUB_RUN_ID" -R "$REPO" -p 'answer-*' -D downloaded || true
+          mkdir -p answers
+          find downloaded -name '*.json' -exec cp {} answers/ \; 2> /dev/null || true
+          bash tools/review/verdict.sh answers

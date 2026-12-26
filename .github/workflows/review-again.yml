@@ -1,0 +1,35 @@
+name: Review again (shared)
+
+# Asks for a new review of each open pull request left without an answer (usage limit, expired token, a run that was lost).
+# Called on a schedule by a project's claude-review.yml (templates/).
+
+on:
+  workflow_call:
+    inputs:
+      status:
+        type: string
+        default: Claude approval
+
+permissions: {}
+
+jobs:
+  again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+      STATUS: ${{ inputs.status }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Simon19921/claude-tools
+          ref: main
+          persist-credentials: false
+      - run: bash review/again.sh

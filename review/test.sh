@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2155,SC2115
+# test.sh: the scripts of the reviewers, with a stand-in for GitHub. Above all: nothing but a yes from every reviewer ever gives the approval.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+bad=0
+is() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1"$'\n'"        got:      $2"$'\n'"        expected: $3"; bad=1; fi; }
+
+# The stand-in: writes down what is sent, answers with files.
+mkdir -p "$tmp/bin" "$tmp/statuses"
+cat > "$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+# shellcheck disable=SC2155,SC2115
+case "$*" in
+  *"/statuses/"*) for a in "$@"; do case $a in state=* | context=*) printf '%s ' "${a#*=}" ;; esac; done >> "$FAKE/sent"; echo >> "$FAKE/sent" ;;
+  *"/commits/"*"/statuses"*) sha=${2#*/commits/}; cat "$FAKE/statuses/${sha%%/*}" 2> /dev/null || echo '[]' ;;
+  *"/reviews --input -"*) [ ! -e "$FAKE/no-review" ] || exit 1; json=$(cat); jq -r .event <<< "$json" >> "$FAKE/sent"; jq -r .body <<< "$json" > "$FAKE/body" ;;
+  *"/actions/runs/"*) cat "$FAKE/run" ;;
+  *"/dispatches"*) echo asked >> "$FAKE/sent" ;;
+  *"/pulls?state=open"*) cat "$FAKE/pulls" ;;
+  *"/reviews?per_page=100"*) case "$*" in *--jq*) ;; *) cat "$FAKE/reviews" 2> /dev/null || echo '[]' ;; esac ;;
+esac
+GH
+chmod +x "$tmp/bin/gh"
+export PATH="$tmp/bin:$PATH" FAKE=$tmp PROJECT=$tmp/repo REPO=o/r NUMBER=1 RUN_URL=https://run
+
+# --- Which reviewers ---
+repo=$tmp/repo
+git init -q -b main "$repo"
+g() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+put() { mkdir -p "$repo/$(dirname "$1")"; printf '%s\n' "$2" >> "$repo/$1"; }
+save() { g add -A; g commit -qm x; g rev-parse HEAD; }
+pick() { bash "$here/select.sh" pick "$1" "$2"; }
+put README.md a; put apps/web/src/lib/zoom.ts a; base=$(save)
+g update-ref refs/remotes/origin/main "$base"; g remote add origin "$repo"
+g checkout -qb work
+
+put docs/GUIDE.md b; docs=$(save)
+is "documents only: the two that see everything" "$(pick "$base" "$docs")" '["results","rules"]'
+put .claude/skills/x/SKILL.md 'token delete save('; claude=$(save)
+is "instructions for Claude, whatever words are in them" "$(pick "$docs" "$claude")" '["claude-files","results","rules"]'
+put src/a.test.ts 'localStorage token'; test=$(save)
+is "a test only" "$(pick "$claude" "$test")" '["tests","results","rules"]'
+put src/storage/slots.ts a; saves=$(save)
+is "a file about saving calls its reviewer" "$(pick "$test" "$saves" | jq 'index("saved-data") != null')" true
+put src/components/Row.tsx '<p>'; screen=$(save)
+is "a component calls the reviewers of screens" "$(pick "$saves" "$screen" | jq -c '. - (. - ["screens","accessibility"])')" '["screens","accessibility"]'
+put apps/web/src/lib/zoom.ts 'const d = localStorage.x'; words=$(save)
+is "a word in a file of another subject calls its reviewer" "$(pick "$screen" "$words" | jq 'index("saved-data") != null')" true
+put newthing/engine.zig a; new=$(save)
+is "a kind of file nobody knows calls all of them" "$(pick "$words" "$new" | jq length)" "$(jq ".reviewers | length" "$here/default.json")"
+is "each reviewer gets the files of its subject" "$(printf '%s\n' src/storage/a.ts README.md | bash "$here/select.sh" files saved-data)" "src/storage/a.ts"
+
+# --- A project's own settings ---
+own=$tmp/own; mkdir -p "$own/.github" "$own/.claude/skills/my-review-food"
+echo '{"about": "A test.", "reviewers": [{"key": "results"}, {"key": "tests", "files": "^t/"}, {"key": "food", "title": "Food", "files": "food"}]}' > "$own/.github/claude-review.json"
+config() { bash "$here/config.sh" "$own"; }
+is "only the reviewers it names" "$(config | jq -c '[.reviewers[].key]')" '["results","tests","food"]'
+is "what it doesn't say comes from the shared ones" "$(config | jq -c '[.reviewers[0].always, .reviewers[1].title, .reviewers[1].files]')" '[true,"Tests and checks","^t/"]'
+is "a reviewer without a text is a fault" "$(bash "$here/check.sh" "$own" | grep -c 'food: no text')" 1
+printf '%s\n' --- 'name: x' --- '# Food' '| `aa` | x |' '| `bb` | x |' '| `cc` | x |' '| `dd` | x |' > "$own/.claude/skills/my-review-food/SKILL.md"
+is "with its text, all in order" "$(bash "$here/check.sh" "$own" | grep -c 'all in order')" 1
+is "a skill without its reviewer is a fault" "$(mkdir "$own/.claude/skills/my-review-lost"; bash "$here/check.sh" "$own" | grep -c 'my-review-lost')" 1
+echo '{' > "$own/.github/claude-review.json"
+is "settings that can't be read: a failure, never the default ones" "$(config 2> /dev/null || echo failed)" failed
+
+# --- Approvals kept ---
+export HEAD=$docs
+says() { jq -n --arg by "${3:-github-actions[bot]}" --arg state "$2" '$ARGS.positional | map({context: "Claude review / \(.)", state: $state, creator: {login: $by}})' --args $4 > "$tmp/statuses/$1"; }
+plan() { bash "$here/plan.sh" 2> /dev/null; }
+is "first review: all that are needed" "$(plan)" '{"run":["results","rules"],"kept":[]}'
+says "$docs" success '' results
+is "a retry asks only those without an answer" "$(plan | jq -c .run)" '["rules"]'
+says "$docs" success someone 'results rules'
+is "a status written by somebody else counts for nothing" "$(plan | jq -c .run)" '["results","rules"]'
+export HEAD=$new
+g checkout -q -b fix "$screen"; put docs/GUIDE.md c; export HEAD=$(save)
+all=$(pick "$base" "$HEAD" | jq -r 'join(" ")')
+says "$screen" success '' "$all"
+is "after a fix of documents: the others keep their approval" "$(plan | jq -c .run)" '["results","rules"]'
+says "$screen" failure '' "$all"
+is "after changes requested: asked again, even if its files didn't move" "$(plan | jq -c '.kept')" '[]'
+says "$screen" success '' "$all"; put src/components/Row.tsx '<b className="y">'; export HEAD=$(save)
+is "its own files moved: asked again" "$(plan | jq -c '.run | index("screens") != null')" true
+is "nothing of its subject moved: kept" "$(plan | jq -c '[.kept[].key] | index("saved-data") != null')" true
+rm -f "$tmp"/statuses/*
+
+# --- What a reviewer is told ---
+cat > "$tmp/bin/claude" <<'CL'
+#!/usr/bin/env bash
+# shellcheck disable=SC2155,SC2115
+printf '%s\n' "$@" > "$FAKE/asked"
+cat "$FAKE/claude-answer"
+CL
+chmod +x "$tmp/bin/claude"
+mkdir -p "$tmp/work" "$own/.claude/skills/my-review-tests"
+echo '{"about": "ABOUT-IT", "reviewers": [{"key": "results"}, {"key": "tests"}]}' > "$own/.github/claude-review.json"
+printf '%s\n' --- 'name: HIDDEN' --- 'OWN-TEXT' '| `own_line` | x |' > "$own/.claude/skills/my-review-tests/SKILL.md"
+echo OWN-LESSON > "$own/.claude/skills/my-review-tests/LESSONS.md"
+printf 'a.ts\nx/package-lock.json\n' > "$tmp/work/yours.txt"
+reads() { jq -nc --arg read "$1" '{is_error: false, structured_output: {verdict: "approve", findings: [], files: [{file: "a.ts", read: $read}]}}' > "$tmp/claude-answer"; }
+ask() { PROJECT=$own bash "$here/review.sh" "$tmp/work" tests 2> /dev/null || echo refused; }
+reads whole
+is "an approval with every file read is passed on" "$(ask | jq -r .verdict)" approve
+is "method, project, shared text, own text and lessons are all given" "$(for w in '^# Review a change' ABOUT-IT '^# Tests and checks' OWN-TEXT OWN-LESSON; do grep -c "$w" "$tmp/asked"; done | xargs)" "1 1 1 1 1"
+is "the header of a skill isn't" "$(grep -c HIDDEN "$tmp/asked" || true)" 0
+is "both checklists must be answered" "$(grep '"checklist"' "$tmp/asked" | jq -c '.properties.checklist.required | [index("own_line"), index("weakened")] | all(. != null)')" true
+reads "not read"
+is "an approval with a file left out is refused" "$(ask)" refused
+echo '{"is_error": true, "result": "limit"}' > "$tmp/claude-answer"
+is "no answer is not an answer" "$(ask)" refused
+
+# --- The verdict ---
+export HEAD=abc1234567 PLAN='{"run":["screens","results"],"kept":[]}'
+answers=$tmp/answers; mkdir -p "$answers"
+finding() { jq -nc --argjson b "$1" '[{blocking: $b, file: "a.ts", line: 1, problem: "P", evidence: "E", cause: "C", fix: "F"}]'; }
+answer() { jq -nc --arg v "$2" --argjson f "${3:-[]}" '{verdict: $v, findings: $f, summary: "S", checklist: {one: "x"}, tried: [], files: [], context: [], lessons: ["L"], not_checked: "n"}' > "$answers/$1.json"; }
+verdict() { rm -f "$tmp/sent" "$tmp/body"; bash "$here/verdict.sh" "$answers" > /dev/null 2>&1 && code=0 || code=$?; final=$(grep 'Claude approval' "$tmp/sent" | tail -1 | xargs || true); }
+
+answer screens approve; answer results approve; verdict
+is "all approve" "$final" "success Claude approval"
+is "each one has its own status" "$(grep -c 'success Claude review /' "$tmp/sent")" 2
+is "lessons carry their reviewer" "$(grep -c '^- \*\*Lesson (screens):\*\* L' "$tmp/body")" 1
+answer screens approve "$(finding false)"; verdict
+is "a point that isn't blocking doesn't stop it" "$final" "success Claude approval"
+answer screens request_changes "$(finding true)"; verdict
+is "one asks for changes" "$final" "failure Claude approval"
+is "the others keep theirs" "$(grep -c 'success Claude review / results' "$tmp/sent")" 1
+answer screens approve "$(finding true)"; verdict
+is "a blocking finding never goes with an approval" "$final" "failure Claude approval"
+answer screens request_changes; verdict
+is "changes requested without a finding: not approved" "$final" "failure Claude approval"
+touch "$tmp/no-review"; answer screens request_changes "$(finding true)"; verdict; rm "$tmp/no-review"
+is "a review that can't be posted: nothing final, asked again" "$final$code" "1"
+answer screens approve; rm "$answers/screens.json"; verdict
+is "one gives no answer" "$final" "error Claude approval"
+is "what the other said is kept for the next try" "$(grep -c 'success Claude review / results' "$tmp/sent")" 1
+for broken in '' 'not json' '[]' '"approve"' '{"verdict":"approve"}' '{"verdict":"yes","findings":[]}' '{"verdict":"approve","findings":[{}]}'; do
+  printf '%s' "$broken" > "$answers/screens.json"; verdict
+  is "an answer that is '$broken'" "$([ "$final" = "success Claude approval" ] && echo approved || echo no)" no
+done
+rm "$answers"/*; verdict
+is "nobody answers" "$final" "error Claude approval"
+for broken in '' null '{}' '{"run":[],"kept":[]}'; do PLAN=$broken verdict; is "the plan is '$broken'" "$final" "error Claude approval"; done
+PLAN='{"run":[],"kept":[{"key":"screens","commit":"def4567890"}]}' verdict
+is "all kept from an earlier commit" "$final" "success Claude approval"
+is "and written on this one" "$(grep -c 'success Claude review / screens' "$tmp/sent")" 1
+answer screens approve; answer results approve
+jq --arg long "$(head -c 90000 /dev/zero | tr '\0' x)" '.checklist.one = $long' "$answers/screens.json" > "$tmp/long" && mv "$tmp/long" "$answers/screens.json"; verdict
+is "a very long review still fits, and its folded part is closed" "$([ "$(wc -m < "$tmp/body")" -lt 65000 ] && tail -1 "$tmp/body")" "</details>"
+
+DRY_RUN=true verdict
+is "a trial writes nothing on GitHub" "$(cat "$tmp/sent" 2> /dev/null)" ""
+STATUS=Trial; export STATUS; verdict
+is "the status has the name that was asked" "$(grep -c '^success Trial' "$tmp/sent")" 1
+unset STATUS
+
+# --- Asked again every hour ---
+echo '[{"number":1,"draft":false,"head":{"sha":"abc","repo":{"full_name":"o/r"}}}]' > "$tmp/pulls"
+mark() { jq -n --arg s "$1" --argjson ago "$2" '[{context: "Claude approval", state: $s, created_at: (now - $ago * 60 | floor | todate), target_url: "https://github.com/o/r/actions/runs/7"}]' > "$tmp/statuses/abc"; }
+again() { rm -f "$tmp/sent"; echo "$1" > "$tmp/run"; bash "$here/again.sh" > /dev/null; grep -c asked "$tmp/sent" 2> /dev/null || true; }
+mark success 90; is "approved: left alone" "$(again completed)" ""
+mark failure 90; is "changes requested: left alone" "$(again completed)" ""
+mark error 5; is "no answer: asked again" "$(again completed)" 1
+mark pending 90; is "still reading after 90 minutes: left alone" "$(again in_progress)" ""
+mark pending 90; is "stopped without a word: asked again" "$(again completed)" 1
+
+[ "$bad" = 0 ] && echo "All good"
+exit "$bad"
