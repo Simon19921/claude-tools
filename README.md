@@ -46,11 +46,12 @@ Minutes are counted in the project that calls: free if it is public. In a privat
 
 - `reviewers`: only these look, in this order. What isn't said is taken from `review/default.json`. Without this list, all 11 shared ones look, each when its files or words change. Keep `results`: it is the one that reads every file.
 - A reviewer's own points for the project: `.claude/skills/my-review-<key>/SKILL.md`, with a table of at least 4 lines `` | `name` | what to look for | `` for a new subject. They are added to the shared ones and win when the two differ. Its lessons: `LESSONS.md` beside it.
+- `agent`, in a reviewer: the agent of the project (`.claude/agents/`) that does the same review in a session. It must read `my-review-<key>/SKILL.md`.
 - `pictures`: where the project's CI keeps pictures of its screens (an artifact of PNG files; `*` in its name for several).
 - `places`: a pattern of the folders and files the project knows. Anything elsewhere calls every reviewer.
 - `words_in`, `words_not_in`, `tests`: see `review/default.json`.
 
-Check a project's settings: `bash review/check.sh <project folder>`.
+The lessons that recent reviews proposed: `bash review/lessons.sh <owner/repo> <project folder>`. Check a project's settings: `bash review/check.sh <project folder>`.
 
 ## Shared instructions
 

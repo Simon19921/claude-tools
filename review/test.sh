@@ -65,6 +65,11 @@ is "what it doesn't say comes from the shared ones" "$(config | jq -c '[.reviewe
 is "a reviewer without a text is a fault" "$(bash "$here/check.sh" "$own" | grep -c 'food: no text')" 1
 printf '%s\n' --- 'name: x' --- '# Food' '| `aa` | x |' '| `bb` | x |' '| `cc` | x |' '| `dd` | x |' > "$own/.claude/skills/my-review-food/SKILL.md"
 is "with its text, all in order" "$(bash "$here/check.sh" "$own" | grep -c 'all in order')" 1
+jq '.reviewers[2].agent = "cook"' "$own/.github/claude-review.json" > "$tmp/c.json"; cp "$own/.github/claude-review.json" "$tmp/before.json"; cp "$tmp/c.json" "$own/.github/claude-review.json"
+is "an agent that doesn't read its skill is a fault" "$(bash "$here/check.sh" "$own" | grep -c 'the agent cook')" 1
+mkdir -p "$own/.claude/agents"; echo 'Read my-review-food/SKILL.md' > "$own/.claude/agents/cook.md"
+is "one that reads it is fine" "$(bash "$here/check.sh" "$own" | grep -c 'all in order')" 1
+cp "$tmp/before.json" "$own/.github/claude-review.json"
 is "a skill without its reviewer is a fault" "$(mkdir "$own/.claude/skills/my-review-lost"; bash "$here/check.sh" "$own" | grep -c 'my-review-lost')" 1
 echo '{' > "$own/.github/claude-review.json"
 is "settings that can't be read: a failure, never the default ones" "$(config 2> /dev/null || echo failed)" failed

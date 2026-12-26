@@ -28,6 +28,10 @@ for key in $(jq -r '.reviewers[].key' <<< "$config"); do
   [ "$(grep -c . <<< "$lines")" -ge 4 ] || fault "$key: a checklist of less than 4 lines"
   sed "s/$/ $key/" <<< "$lines" >> "$seen"
 done
+# The agent that does the same review in a session, when the project names one.
+while IFS=$'\t' read -r key agent; do
+  grep -qs "my-review-$key/SKILL.md" "$root/.claude/agents/$agent.md" || fault "$key: the agent $agent doesn't read its skill"
+done < <(jq -r '.reviewers[] | select(.agent) | [.key, .agent] | @tsv' <<< "$config")
 while read -r line; do fault "two reviewers have the line $line: one subject, one reviewer"; done < <(cut -d' ' -f1 "$seen" | sort | uniq -d)
 
 for file in "$here/lessons.md" "$skills"/my-review-*/LESSONS.md; do
