@@ -15,7 +15,7 @@ Independent Claudes read each pull request, one for each subject it touches, and
 - **Shared, here:** the method (`review/method.md`), 11 subjects (`review/subjects/`), what earlier reviews taught (`review/lessons.md`), which files call which reviewer (`review/default.json`), and the scripts.
 - **In each project:** two small workflow files that call this repo, and only if needed, what is special there.
 - **What runs is never the pull request's own version:** the scripts come from `main` here, the project's settings and rules from its own `main`.
-- **To use less of the owner's plan** (their choices, 2026-12-26): Opus at medium effort; a review starts 3 minutes after the last push; an approval is kept while nothing of its subject changes; a second look starts from what changed since the last answer; after a usage limit, waiting reviews are asked again one at a time.
+- **To use less of the owner's plan** (their choices, 2026-12-26): Opus at medium effort; a review starts 3 minutes after the last push; an approval is kept while nothing of its subject changes; after a usage limit, waiting reviews are asked again one at a time.
 - **A change here acts on every project at once,** and this code is given their Claude token. Nobody but the owner should be able to push here.
 
 ### Add them to a project

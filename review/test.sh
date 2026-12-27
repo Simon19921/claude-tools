@@ -15,12 +15,17 @@ cat > "$tmp/bin/gh" <<'GH'
 # shellcheck disable=SC2155,SC2115
 case "$*" in
   *"/statuses/"*) for a in "$@"; do case $a in state=* | context=*) printf '%s ' "${a#*=}" ;; esac; done >> "$FAKE/sent"; echo >> "$FAKE/sent" ;;
-  *"/commits/"*"/statuses"*) sha=${2#*/commits/}; cat "$FAKE/statuses/${sha%%/*}" 2> /dev/null || echo '[]' ;;
+  *"/commits/"*"/statuses"*) # An answer that comes only after a few looks, as on GitHub.
+    if [ -e "$FAKE/sent" ] && [ -e "$FAKE/late" ]; then echo >> "$FAKE/late"; if [ "$(wc -l < "$FAKE/late")" -ge 3 ]; then rm "$FAKE/late"; mv "$FAKE/late-answer" "$FAKE/statuses/abc"; fi; fi
+    sha=${2#*/commits/}; cat "$FAKE/statuses/${sha%%/*}" 2> /dev/null || echo '[]' ;;
   *"/reviews --input -"*) [ ! -e "$FAKE/no-review" ] || exit 1; json=$(cat); jq -r .event <<< "$json" >> "$FAKE/sent"; jq -r .body <<< "$json" > "$FAKE/body" ;;
   *"/actions/runs/"*) cat "$FAKE/run" ;;
   # The review that was asked answers at once, when a test gave it an answer.
-  *"/dispatches"*) echo "asked ${!###*=}" >> "$FAKE/sent"; for a in "$FAKE"/answer.*; do [ ! -e "$a" ] || mv "$a" "$FAKE/statuses/${a##*.}"; done ;;
+  *"/dispatches"*) echo "asked ${!###*=}" >> "$FAKE/sent"; case ${!###*=} in 1) sha=abc ;; *) sha=def ;; esac; [ ! -e "$FAKE/answer.$sha" ] || mv "$FAKE/answer.$sha" "$FAKE/statuses/$sha" ;;
   *"/pulls?state=open"*) cat "$FAKE/pulls" ;;
+  # One pull request, as it is now. "meanwhile" replaces the list once the first review was asked: a push, a merge.
+  *"/pulls/"[0-9]) if [ -e "$FAKE/meanwhile" ] && [ -e "$FAKE/sent" ]; then mv "$FAKE/meanwhile" "$FAKE/pulls"; fi
+    jq --argjson n "${2##*/}" '.[] | select(.number == $n)' "$FAKE/pulls" ;;
   *"/reviews?per_page=100"*) case "$*" in *--jq*) ;; *) cat "$FAKE/reviews" 2> /dev/null || echo '[]' ;; esac ;;
 esac
 GH
@@ -78,7 +83,7 @@ is "settings that can't be read: a failure, never the default ones" "$(config 2>
 export HEAD=$docs
 says() { jq -n --arg by "${3:-github-actions[bot]}" --arg state "$2" '$ARGS.positional | map({context: "Claude review / \(.)", state: $state, creator: {login: $by}})' --args $4 > "$tmp/statuses/$1"; }
 plan() { bash "$here/plan.sh" 2> /dev/null; }
-is "first review: all that are needed" "$(plan)" '{"run":["results","rules"],"kept":[],"since":{}}'
+is "first review: all that are needed" "$(plan)" '{"run":["results","rules"],"kept":[]}'
 says "$docs" success '' results
 is "a retry asks only those without an answer" "$(plan | jq -c .run)" '["rules"]'
 says "$docs" success someone 'results rules'
@@ -93,10 +98,6 @@ is "after changes requested: asked again, even if its files didn't move" "$(plan
 says "$screen" success '' "$all"; put src/components/Row.tsx '<b className="y">'; export HEAD=$(save)
 is "its own files moved: asked again" "$(plan | jq -c '.run | index("screens") != null')" true
 is "nothing of its subject moved: kept" "$(plan | jq -c '[.kept[].key] | index("saved-data") != null')" true
-is "a second look starts from its last answer" "$(plan | jq -r .since.results)" "$screen"
-is "and none for one that is kept" "$(plan | jq -c '.since | has("saved-data")')" false
-says "$screen" error '' "$all"
-is "no answer is not a last answer" "$(plan | jq -c .since)" '{}'
 rm -f "$tmp"/statuses/*
 g checkout -q -b byword "$base"; put apps/web/src/lib/zoom.ts 'const d = localStorage.x'; word=$(save)
 put apps/web/src/lib/zoom.ts 'touched(true)'; export HEAD=$(save)
@@ -131,11 +132,6 @@ bash "$here/gather.sh" "$tmp/gathered" results > /dev/null 2>&1
 is "the rules are main's, then the shared ones" "$(for w in PROJECT-RULE CHANGED-RULE '^# Shared rules'; do grep -c "$w" "$tmp/gathered/RULES.md" || true; done | xargs)" "1 0 1"
 is "the change and its files" "$(xargs < "$tmp/gathered/yours.txt") $(grep -c '^+code' "$tmp/gathered/change.diff")" "CLAUDE.md a.ts x/package-lock.json 1"
 is "a lock file only as its packages" "$(grep -c '"version": "2"' "$tmp/gathered/packages.txt") $(grep -c '"version"' "$tmp/gathered/change.diff" || true)" "1 0"
-first=$HEAD; g checkout -q change; put a.ts later; export HEAD=$(save); g checkout -q main
-SINCE=$first bash "$here/gather.sh" "$tmp/second" results > /dev/null 2>&1
-is "a second look gets what changed since" "$(grep -c '^+later' "$tmp/second/since.diff") $(grep -c '^+code' "$tmp/second/since.diff" || true)" "1 0"
-SINCE=$(printf 'a%.0s' {1..40}) bash "$here/gather.sh" "$tmp/third" results > /dev/null 2>&1
-is "but not when its last commit is gone" "$(find "$tmp/third" -maxdepth 1 -name "since*" | wc -l)" 0
 
 # --- What a reviewer is told ---
 cat > "$tmp/bin/claude" <<'CL'
@@ -210,24 +206,38 @@ is "the status has the name that was asked" "$(grep -c '^success Trial' "$tmp/se
 unset STATUS
 
 # --- Asked again every hour ---
-echo '[{"number":1,"draft":false,"head":{"sha":"abc","repo":{"full_name":"o/r"}}}]' > "$tmp/pulls"
-mark() { jq -n --arg s "$1" --argjson ago "$2" '[{context: "Claude approval", state: $s, created_at: (now - $ago * 60 | floor | todate), target_url: "https://github.com/o/r/actions/runs/7"}]' > "$tmp/statuses/abc"; }
+pr() { jq -nc --argjson n "$1" --arg sha "$2" --argjson ago "${3:-90}" --arg state "${4:-open}" '{number: $n, state: $state, draft: false, updated_at: (now - $ago * 60 | floor | todate), head: {sha: $sha, repo: {full_name: "o/r"}}}'; }
+pulls() { printf '%s\n' "$@" | jq -sc . ; }
+pulls "$(pr 1 abc)" > "$tmp/pulls"
+mark() { jq -n --arg s "$1" --argjson ago "$2" '[{context: "Claude approval", state: $s, created_at: (now - $ago * 60 | floor | todate), target_url: "https://github.com/o/r/actions/runs/7"}]' > "$tmp/statuses/${3:-abc}"; }
 export AGAIN_WAIT=0 AGAIN_POLL=0
-again() { rm -f "$tmp/sent"; echo "$1" > "$tmp/run"; bash "$here/again.sh" > /dev/null; grep -c asked "$tmp/sent" 2> /dev/null || true; }
+again() { rm -f "$tmp/sent"; echo "$1" > "$tmp/run"; bash "$here/again.sh" > /dev/null; [ ! -e "$tmp/sent" ] || xargs < "$tmp/sent"; }
 mark success 90; is "approved: left alone" "$(again completed)" ""
 mark failure 90; is "changes requested: left alone" "$(again completed)" ""
-mark error 5; is "no answer: asked again" "$(again completed)" 1
+mark error 5; is "no answer: asked again" "$(again completed)" "asked 1"
 mark pending 90; is "still reading after 90 minutes: left alone" "$(again in_progress)" ""
-mark pending 90; is "stopped without a word: asked again" "$(again completed)" 1
+mark pending 90; is "stopped without a word: asked again" "$(again completed)" "asked 1"
+rm "$tmp/statuses/abc"; is "nobody ever asked: asked" "$(again completed)" "asked 1"
+pulls "$(pr 1 abc 2)" > "$tmp/pulls"; is "just pushed, its review is about to be asked: left alone" "$(again completed)" ""
+mark error 90; is "no answer, but just reopened: left alone too" "$(again completed)" ""
 # One at a time, oldest first, and none after a review that got no answer.
-echo '[{"number":5,"draft":false,"head":{"sha":"def","repo":{"full_name":"o/r"}}},{"number":1,"draft":false,"head":{"sha":"abc","repo":{"full_name":"o/r"}}}]' > "$tmp/pulls"
-mark error 90; cp "$tmp/statuses/abc" "$tmp/statuses/def"
-answer() { jq -n --arg s "$2" '[{context: "Claude approval", state: $s, created_at: (now | floor | todate), target_url: "https://github.com/o/r/actions/runs/8"}]' > "$tmp/answer.$1"; }
-answer abc success; is "two waiting, the first answered: both asked, the oldest first" "$(again completed) $(xargs < "$tmp/sent")" "2 asked 1 asked 5"
-mark error 90; cp "$tmp/statuses/abc" "$tmp/statuses/def"
-answer abc error; is "the first got no answer: the other waits for the next hour" "$(again completed) $(xargs < "$tmp/sent")" "1 asked 1"
-mark error 90; cp "$tmp/statuses/abc" "$tmp/statuses/def"; rm -f "$tmp"/answer.*
-is "no answer in time: the other waits too" "$(again completed)" 1
+two() { rm -f "$tmp"/answer.* "$tmp/meanwhile"; pulls "$(pr 5 def)" "$(pr 1 abc)" > "$tmp/pulls"; mark error 90 abc; mark error 90 def; answer answer.def success; }
+answer() { jq -n --arg s "$2" '[{context: "Claude approval", state: $s, created_at: (now | floor | todate), target_url: "https://github.com/o/r/actions/runs/8"}]' > "$tmp/$1"; }
+two; answer answer.abc success; is "two waiting, the first answered: both asked, the oldest first" "$(again completed)" "asked 1 asked 5"
+two; answer answer.abc error; is "the first got no answer: the other waits for the next hour" "$(again completed)" "asked 1"
+two; is "no answer in time: the other waits too" "$(again completed)" "asked 1"
+two; answer late-answer success; : > "$tmp/late"; is "the answer comes later: the old mark is not taken for it" "$(AGAIN_WAIT=20 again completed)" "asked 1 asked 5"
+two; jq -s '.[0] + [range(8) as $i | .[1][0]]' "$tmp/statuses/abc" <(mark pending 200 x; cat "$tmp/statuses/x") > "$tmp/u" && mv "$tmp/u" "$tmp/statuses/abc"
+is "the first failed 8 times: it holds the other back no longer" "$(again completed)" "asked 5"
+# The list gets old while the first one is read.
+two; answer answer.abc success; pulls "$(pr 1 abc)" "$(pr 5 new 1)" > "$tmp/meanwhile"
+is "the second was pushed to meanwhile: its own review is not cut short" "$(again completed)" "asked 1"
+two; answer answer.abc success; pulls "$(pr 1 abc)" "$(pr 5 def 1 closed)" > "$tmp/meanwhile"
+is "the second was closed meanwhile: not asked" "$(again completed)" "asked 1"
+two; pulls "$(pr 1 new 1)" "$(pr 5 def)" > "$tmp/meanwhile"
+is "the one being read was pushed to: on to the next one" "$(AGAIN_WAIT=20 again completed)" "asked 1 asked 5"
+two; pulls "$(pr 1 abc 1 closed)" "$(pr 5 def)" > "$tmp/meanwhile"
+is "or merged" "$(AGAIN_WAIT=20 again completed)" "asked 1 asked 5"
 rm -f "$tmp"/answer.* "$tmp"/statuses/*
 
 [ "$bad" = 0 ] && echo "All good"
