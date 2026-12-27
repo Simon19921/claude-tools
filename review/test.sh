@@ -83,6 +83,7 @@ is "a reviewer of main only is not asked on a pull request" "$(lpick "$ldec" "$l
 is "but it is with the label" "$(FULL_REVIEW=true lpick "$ldec" "$lscreen" | jq -c 'index("screens") != null')" true
 lput newthing/engine.zig a; lnew=$(lsave)
 is "a new folder: only those of new_files, and the one that reads everything" "$(lpick "$lscreen" "$lnew")" '["security","results"]'
+is "and with the label, all of them" "$(FULL_REVIEW=true lpick "$lscreen" "$lnew")" '["security","screens","results","rules"]'
 is "an empty change is never skipped" "$(PROJECT=$light bash "$here/select.sh" skipped "$lnew" "$lnew")" false
 export HEAD=$ldocs
 is "the plan says skipped" "$(PROJECT=$light bash "$here/plan.sh" 2> /dev/null)" '{"run":[],"kept":[],"skipped":true}'
