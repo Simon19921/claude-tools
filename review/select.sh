@@ -22,7 +22,7 @@ git -C "$PROJECT" -c core.quotePath=false diff --name-only --no-renames "$2" "$3
 mapfile -t paths < <(jq -r '(.words_in[]), (.words_not_in[] | ":(exclude)" + .)' "$config")
 git -C "$PROJECT" -c core.quotePath=false diff -U0 --no-renames "$2" "$3" -- "${paths[@]}" > "$lines"
 
-belongs=$(jq -nc --rawfile names "$names" --rawfile lines "$lines" --slurpfile c "$config" '
+belongs=$(jq -nc --argjson full "$full" --rawfile names "$names" --rawfile lines "$lines" --slurpfile c "$config" '
   $c[0] as $c | $c.reviewers as $reviewers
   | ($names | split("\n") | map(select(. != ""))) as $all
   # {"path": ["+changed line", ...]}
@@ -31,7 +31,7 @@ belongs=$(jq -nc --rawfile names "$names" --rawfile lines "$lines" --slurpfile c
       elif ($l | test("^[+-](?![+-]{2} )")) then .of[.at] += [$l] else . end) | .of) as $changed
   | [$all[] | select((test($c.places // "") | not) or (. as $f | all($reviewers[] | select(.files != "."); .files as $re | $f | test($re) | not)))] as $unknown
   | [$reviewers[] | . as $r | {key, value: {always, main_only: (.main_only // false), files: [$all[] | . as $f | select(
-      (($unknown | length > 0) and (($c.new_files // null) == null or ($r.key | IN($c.new_files[]?))))
+      (($unknown | length > 0) and ($full or ($c.new_files // null) == null or ($r.key | IN($c.new_files[]?))))
       or ($r.files == ".")
       # A test belongs to the reviewer of tests and to the one that reads everything.
       or ($r.key == "tests" and test($c.tests))
