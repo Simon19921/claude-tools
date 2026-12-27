@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Every hour: asks for a new review of each open pull request that got no answer. Needs REPO and GH_TOKEN.
-# After 8 tries on one commit (an expired token, a long limit, a run that dies), about once a day only.
+# After 3 tries on one commit (an expired token, a long limit, a run that dies), about once a day only.
 # One at a time, oldest first: the next one is asked once the one before has
 # its answer, and none after a review that got no answer, because after a usage limit they would all stop halfway and lose what they used.
 set -euo pipefail
@@ -30,7 +30,7 @@ waiting() { # <number> <commit> <minutes since the pull request last changed>: i
       [ -z "$run" ] || [ "$(gh api "repos/$REPO/actions/runs/$run" --jq .status)" = completed ] || return 1
       ;;
   esac
-  if [ "$tries" -ge 8 ] && [ "$since" -lt 1380 ]; then
+  if [ "$tries" -ge 3 ] && [ "$since" -lt 1380 ]; then
     echo "#$1: $tries tries, now once a day"
     return 1
   fi

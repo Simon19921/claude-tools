@@ -29,10 +29,17 @@ review() {
 }
 
 # The plan itself must be there: without it nobody knows who had to look.
-if ! jq -e '(.run | type == "array") and (.kept | type == "array") and ((.run + .kept) | length > 0)' <<< "${PLAN:-null}" > /dev/null 2>&1; then
+if ! jq -e '(.run | type == "array") and (.kept | type == "array") and (((.run + .kept) | length > 0) or .skipped == true)' <<< "${PLAN:-null}" > /dev/null 2>&1; then
   status "$STATUS" error "The review could not start: tried again every hour"
   echo "::error::No plan"
   exit 1
+fi
+# Only files that the project's settings on main leave out ("skip"), and nobody owes a yes: approved without a reviewer.
+if jq -e '.skipped == true and ((.run + .kept) | length == 0)' <<< "$PLAN" > /dev/null; then
+  status "$STATUS" success "Only files that need no review"
+  body="**Approved without a review:** every file of this change is one that the project's settings on main leave out (\`skip\` in \`.github/claude-review.json\`). Add the label \`full-review\` for a review by every reviewer."
+  review APPROVE "$body" 2> /dev/null || review COMMENT "$body"
+  exit 0
 fi
 
 # One line for each reviewer: what it said. "changes" as soon as one finding is blocking, whatever its verdict says.
