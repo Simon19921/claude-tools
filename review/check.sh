@@ -11,7 +11,7 @@ fault() { echo "FAULT: $*"; bad=1; }
 config=$(bash "$here/config.sh" "$root") || { fault "claude-review.json can't be read"; exit 1; }
 jq -e '(.reviewers | type == "array" and length > 0) and all(.reviewers[]; ((.key // "") | test("^[a-z-]+$")) and .title and .files)' <<< "$config" > /dev/null ||
   { fault "a reviewer without a key, a title or files"; exit 1; }
-jq -r '.tests, (.reviewers[] | .files, (.words // ""))' <<< "$config" | jq -Rn '[inputs as $re | "" | test($re)] | length' > /dev/null || fault "a pattern is not valid"
+jq -r '.tests, (.places // ""), (.reviewers[] | .files, (.words // ""))' <<< "$config" | jq -Rn '[inputs as $re | "" | test($re)] | length' > /dev/null || fault "a pattern is not valid"
 jq -e 'any(.reviewers[]; .key == "results" and .always and .files == ".")' <<< "$config" > /dev/null || fault "no reviewer reads every file of every change"
 [ -z "$(jq -r '.reviewers[].key' <<< "$config" | sort | uniq -d)" ] || fault "two reviewers have the same key"
 
@@ -31,6 +31,9 @@ done
 # The agent that does the same review in a session, when the project names one.
 while IFS=$'\t' read -r key agent; do
   grep -qs "my-review-$key/SKILL.md" "$root/.claude/agents/$agent.md" || fault "$key: the agent $agent doesn't read its skill"
+  # Both do the same review: losing the project's own points must be seen, also when the subject has a shared text.
+  [ -f "$skills/my-review-$key/SKILL.md" ] || fault "$key: the project's own text is missing"
+  [ -f "$skills/my-review-$key/LESSONS.md" ] || fault "$key: no lessons file"
 done < <(jq -r '.reviewers[] | select(.agent) | [.key, .agent] | @tsv' <<< "$config")
 while read -r line; do fault "two reviewers have the line $line: one subject, one reviewer"; done < <(cut -d' ' -f1 "$seen" | sort | uniq -d)
 
