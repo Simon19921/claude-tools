@@ -24,6 +24,10 @@ on:
         description: Name of the status that says approved or not
         type: string
         default: Claude approval
+      signed_status:
+        description: Name of a second status, written only by the GitHub app, and only when everything is approved
+        type: string
+        default: ''
       dry_run:
         description: Writes nothing on the pull request, only in the run's summary. Also reads drafts
         type: boolean
@@ -88,6 +92,24 @@ jobs:
           fi
           [ "$DRY_RUN" = true ] || gh api "repos/$REPO/statuses/$head" -f state=pending -f context="$STATUS" \
             -f description="Claude is reading the change" -f target_url="$RUN_URL" > /dev/null
+      # A commit approved before and read again (the label full-review): its earlier signed status must not stay while it is read, nor if it is refused.
+      - name: Sign as the GitHub app
+        id: sign
+        if: inputs.signed_status != '' && steps.pr.outputs.review == 'true' && !inputs.dry_run
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          permission-statuses: write
+      - name: Mark the signed status as being read
+        if: steps.sign.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.sign.outputs.token }}
+          HEAD: ${{ steps.pr.outputs.head }}
+          SIGNED_STATUS: ${{ inputs.signed_status }}
+        run: |
+          gh api "repos/$REPO/statuses/$HEAD" -f state=pending -f context="$SIGNED_STATUS" -f description="Claude is reading the change" -f target_url="$RUN_URL" > /dev/null
       - uses: actions/checkout@v7
         if: steps.pr.outputs.review == 'true'
         with:
@@ -197,7 +219,7 @@ jobs:
           ref: ${{ inputs.tools_ref }}
           path: tools
           persist-credentials: false
-      # Only a name: the status, which is what counts, is still written by this workflow.
+      # For the name on the review.
       - name: Sign as the GitHub app
         id: app
         if: inputs.app_client_id != ''
@@ -207,9 +229,21 @@ jobs:
           client-id: ${{ inputs.app_client_id }}
           private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
           permission-pull-requests: write
+      # For the signed status, apart, so that a refusal here doesn't take the name off the review. verdict.sh approves nothing without it.
+      - name: Sign the approval
+        id: sign
+        if: inputs.signed_status != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
+          permission-statuses: write
       - name: Approve or ask for changes
         env:
           APP_TOKEN: ${{ steps.app.outputs.token }}
+          SIGNED_STATUS: ${{ inputs.signed_status }}
+          SIGN_TOKEN: ${{ steps.sign.outputs.token }}
         run: |
           set -euo pipefail
           # None at all when nobody answered: verdict.sh says so.

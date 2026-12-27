@@ -3,6 +3,7 @@
 # pull request, a status for each reviewer ("Claude review / texts") and the one that main requires (STATUS, "Claude approval").
 # PLAN (plan.sh) says who had to answer. Approved only when every one of them approves: a missing answer is never a yes.
 # Needs PROJECT, REPO, NUMBER, HEAD, RUN_URL, PLAN and GH_TOKEN. DRY_RUN=true: writes nothing on GitHub, only in the run's summary.
+# SIGNED_STATUS, SIGN_TOKEN: on a full approval, first the status of that name, written as the GitHub app. If it can't be, nothing is approved.
 # APP_TOKEN: posts the review as the GitHub app "Second Look Reviewer". Without it, or if it is refused: as github-actions.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +29,15 @@ review() {
   gh api "repos/$REPO/pulls/$NUMBER/reviews" --input - <<< "$json" > /dev/null
 }
 
+# Before "$STATUS": if the app can't write its own, "$STATUS" says so and the retry comes back. The reviewers' approvals are kept, so none looks again.
+sign() { # <description>
+  [ -n "${SIGNED_STATUS:-}" ] || return 0
+  if [ -n "${SIGN_TOKEN:-}" ] && GH_TOKEN=$SIGN_TOKEN status "$SIGNED_STATUS" success "$1"; then return 0; fi
+  status "$STATUS" error "Approved, but the app could not sign it. Tried again by itself"
+  echo "::error::The GitHub app could not write $SIGNED_STATUS: its key, or its right to write commit statuses"
+  exit 1
+}
+
 # The plan itself must be there: without it nobody knows who had to look.
 if ! jq -e '(.run | type == "array") and (.kept | type == "array") and (((.run + .kept) | length > 0) or .skipped == true)' <<< "${PLAN:-null}" > /dev/null 2>&1; then
   status "$STATUS" error "The review could not start: tried again every hour"
@@ -36,6 +46,7 @@ if ! jq -e '(.run | type == "array") and (.kept | type == "array") and (((.run +
 fi
 # Only files that the project's settings on main leave out ("skip"), and nobody owes a yes: approved without a reviewer.
 if jq -e '.skipped == true and ((.run + .kept) | length == 0)' <<< "$PLAN" > /dev/null; then
+  sign "Only files that need no review"
   status "$STATUS" success "Only files that need no review"
   body="**Approved without a review:** every file of this change is one that the project's settings on main leave out (\`skip\` in \`.github/claude-review.json\`). Add the label \`full-review\` for a review by every reviewer."
   review APPROVE "$body" 2> /dev/null || review COMMENT "$body"
@@ -105,7 +116,7 @@ $body"
 elif [ "$missing" -gt 0 ]; then
   # What was said is posted now: the next try asks only the ones that are missing. Otherwise said once for each commit.
   said=$(gh api "repos/$REPO/pulls/$NUMBER/reviews?per_page=100" |
-    jq --arg head "$HEAD" 'any(.[]; .commit_id == $head and (.body | startswith("**Review not finished:**")))')
+    jq --arg head "$HEAD" 'any(.[]; (.user.login | IN("second-look-reviewer[bot]", "github-actions[bot]")) and .commit_id == $head and (.body | startswith("**Review not finished:**")))')
   if [ "$approved" -gt 0 ] || [ "$said" != true ]; then
     review COMMENT "**Review not finished:** no answer from $(titles missing) (usage limit, expired token, or a fault). [What happened]($RUN_URL). Not approved. They are asked again every hour by themselves; an expired token needs the owner.
 
@@ -118,6 +129,7 @@ $body"
 else
   # The statuses first: the review wakes the session that waits for it.
   say_approved
+  sign "Approved"
   status "$STATUS" success "Approved"
   # GitHub refuses an approval from a workflow unless the owner's setting allows it. The status is what counts.
   review APPROVE "**Approved by Claude**

@@ -14,7 +14,8 @@ cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 # shellcheck disable=SC2155,SC2115
 case "$*" in
-  *"/statuses/"*) for a in "$@"; do case $a in state=* | context=*) printf '%s ' "${a#*=}" ;; esac; done >> "$FAKE/sent"; echo >> "$FAKE/sent" ;;
+  *"/statuses/"*) case "$*" in *"context=Signed"*) [ "$GH_TOKEN" = app ] || exit 1 ;; esac # the signed one: only as the app
+    for a in "$@"; do case $a in state=* | context=*) printf '%s ' "${a#*=}" ;; esac; done >> "$FAKE/sent"; echo >> "$FAKE/sent" ;;
   *"/commits/"*"/statuses"*) # An answer that comes only after a few looks, as on GitHub.
     if [ -e "$FAKE/sent" ] && [ -e "$FAKE/late" ]; then echo >> "$FAKE/late"; if [ "$(wc -l < "$FAKE/late")" -ge 3 ]; then rm "$FAKE/late"; mv "$FAKE/late-answer" "$FAKE/statuses/abc"; fi; fi
     sha=${2#*/commits/}; cat "$FAKE/statuses/${sha%%/*}" 2> /dev/null || echo '[]' ;;
@@ -30,6 +31,7 @@ case "$*" in
 esac
 GH
 chmod +x "$tmp/bin/gh"
+unset GITHUB_STEP_SUMMARY # the made-up figures below are not for the page of the run
 export PATH="$tmp/bin:$PATH" FAKE=$tmp PROJECT=$tmp/repo REPO=o/r NUMBER=1 RUN_URL=https://run
 
 # --- Which reviewers ---
@@ -253,6 +255,20 @@ is "skipped, but someone still had to answer: not approved" "$final" "error Clau
 PLAN='{"run":[],"kept":[{"key":"screens","commit":"def4567890"}]}' verdict
 is "all kept from an earlier commit" "$final" "success Claude approval"
 is "and written on this one" "$(grep -c 'success Claude review / screens' "$tmp/sent")" 1
+# The status signed by the app: on a full approval only, before the other one, and nothing is approved without it.
+export GH_TOKEN=workflow SIGNED_STATUS='Signed approval' SIGN_TOKEN=app
+signed() { grep -c 'Signed approval' "$tmp/sent" || true; }
+answer screens approve; answer results approve; verdict
+is "signed, then approved" "$(grep -oE '^success (Signed|Claude) approval' "$tmp/sent" | xargs)$code" "success Signed approval success Claude approval0"
+answer screens request_changes "$(finding true)"; verdict; is "changes requested: not signed" "$(signed) $final" "0 failure Claude approval"
+rm "$answers/screens.json"; verdict; is "one gives no answer: not signed" "$(signed) $final" "0 error Claude approval"
+answer screens approve
+SIGN_TOKEN='' verdict; is "the app gave no token: not approved, asked again" "$(signed) $final$code" "0 error Claude approval1"
+SIGN_TOKEN=other verdict; is "the app is refused: not approved, asked again" "$(signed) $final$code" "0 error Claude approval1"
+is "and the reviewers' approvals are kept for the next try" "$(grep -c '^success Claude review /' "$tmp/sent")" 2
+PLAN='{"run":[],"kept":[],"skipped":true}' verdict; is "only files to skip: signed too" "$(grep -oE '^success (Signed|Claude) approval' "$tmp/sent" | xargs)$code" "success Signed approval success Claude approval0"
+PLAN='{"run":[],"kept":[],"skipped":true}' SIGN_TOKEN='' verdict; is "and not approved if the app can't sign" "$(signed) $final$code" "0 error Claude approval1"
+unset SIGNED_STATUS SIGN_TOKEN GH_TOKEN
 answer screens approve; answer results approve
 jq --arg long "$(head -c 90000 /dev/zero | tr '\0' x)" '.checklist.one = $long' "$answers/screens.json" > "$tmp/long" && mv "$tmp/long" "$answers/screens.json"; verdict
 is "a very long review still fits, and its folded part is closed" "$([ "$(wc -m < "$tmp/body")" -lt 65000 ] && tail -1 "$tmp/body")" "</details>"
@@ -284,6 +300,7 @@ mark error 90; is "no answer, but just reopened: left alone too" "$(again comple
 two() { rm -f "$tmp"/answer.* "$tmp/meanwhile"; pulls "$(pr 5 def)" "$(pr 1 abc)" > "$tmp/pulls"; mark error 90 abc; mark error 90 def; answer answer.def success; }
 answer() { jq -n --arg s "$2" '[{context: "Claude approval", state: $s, created_at: (now | floor | todate), target_url: "https://github.com/o/r/actions/runs/8"}]' > "$tmp/$1"; }
 two; answer answer.abc success; is "two waiting, the first answered: both asked, the oldest first" "$(again completed)" "asked 1 asked 5"
+two; answer answer.abc failure; is "changes requested is an answer too" "$(again completed)" "asked 1 asked 5"
 two; answer answer.abc error; is "the first got no answer: the other waits for the next hour" "$(again completed)" "asked 1"
 two; is "no answer in time: the other waits too" "$(again completed)" "asked 1"
 two; answer late-answer success; : > "$tmp/late"; is "the answer comes later: the old mark is not taken for it" "$(AGAIN_WAIT=20 again completed)" "asked 1 asked 5"
@@ -294,8 +311,10 @@ is "after 3 tries already: once a day" "$(again completed)" "asked 5"
 # The list gets old while the first one is read.
 two; answer answer.abc success; pulls "$(pr 1 abc)" "$(pr 5 new 1)" > "$tmp/meanwhile"
 is "the second was pushed to meanwhile: its own review is not cut short" "$(again completed)" "asked 1"
-two; answer answer.abc success; pulls "$(pr 1 abc)" "$(pr 5 def 1 closed)" > "$tmp/meanwhile"
+two; answer answer.abc success; pulls "$(pr 1 abc)" "$(pr 5 def 30 closed)" > "$tmp/meanwhile"
 is "the second was closed meanwhile: not asked" "$(again completed)" "asked 1"
+two; answer answer.abc success; pulls "$(pr 1 abc)" "$(pr 5 def 30 | jq -c '.draft = true')" > "$tmp/meanwhile"
+is "or made a draft" "$(again completed)" "asked 1"
 two; pulls "$(pr 1 new 1)" "$(pr 5 def)" > "$tmp/meanwhile"
 is "the one being read was pushed to: on to the next one" "$(AGAIN_WAIT=20 again completed)" "asked 1 asked 5"
 two; pulls "$(pr 1 abc 1 closed)" "$(pr 5 def)" > "$tmp/meanwhile"
