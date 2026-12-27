@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # plan.sh: which reviewers must look now, as one line of JSON:
 #   {"run": ["security", ...], "kept": [{"key": "texts", "commit": "<sha>"}, ...]}
+# With "skipped": true when the project's "skip" covers the whole change and no reviewer still owes a yes: approved without a reviewer.
 # An approval is kept when nothing of that reviewer's subject changed since, and none of the files it was given: the ones that see the whole
 # change always look again. So a retry asks only those that had no answer, and a small fix doesn't start all of them again.
 # A reviewer whose last word wasn't yes stays until it says yes, even when the change no longer touches its subject.
@@ -12,6 +13,7 @@ repo=$PROJECT
 fetch "$repo" "$BRANCH" "$HEAD"
 base=$(git -C "$repo" merge-base "origin/$BRANCH" "$HEAD")
 needed=$(bash "$here/select.sh" pick "$base" "$HEAD")
+skipped=$(bash "$here/select.sh" skipped "$base" "$HEAD")
 # These lists can be too long for a command line, so they travel as files.
 config=$(mktemp) given=$(mktemp) moved=$(mktemp)
 trap 'rm -f "$config" "$given" "$moved"' EXIT
@@ -34,7 +36,8 @@ for commit in $(git -C "$repo" rev-list --first-parent --max-count=20 "$base..$H
     $known + ($new | to_entries | map(select($known[.key] == null)
       | {key, value: {state: .value, commit: $commit, again: ($commit != $head and ((.key | IN($changed[])) or ($given[0][.key] // [] | any(IN($moved[0][])))))}}) | from_entries)')
 done
-jq -nc --argjson needed "$needed" --argjson known "$known" --slurpfile config "$config" '
+jq -nc --argjson needed "$needed" --argjson known "$known" --argjson skipped "$skipped" --slurpfile config "$config" '
   [$config[0].reviewers[].key | select(IN($needed[]) or ($known[.] != null and $known[.].state != "success"))] as $needed
   | ($needed | map(select($known[.].state == "success" and ($known[.].again | not)))) as $kept
-  | {run: ($needed - $kept), kept: ($kept | map({key: ., commit: $known[.].commit}))}'
+  | {run: ($needed - $kept), kept: ($kept | map({key: ., commit: $known[.].commit}))}
+  + (if $skipped and ($needed | length == 0) then {skipped: true} else {} end)'

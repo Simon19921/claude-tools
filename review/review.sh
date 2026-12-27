@@ -9,6 +9,10 @@ key=$2
 config=$(project_config)
 title=$(jq -r --arg key "$key" '.reviewers[] | select(.key == $key) | .title' <<< "$config")
 [ -n "$title" ] || { echo "::error::No reviewer called $key" >&2; exit 1; }
+# Opus unless the project gives the reviewer another model. "covers": the subjects that this reviewer also answers for, on pull requests.
+model=$(jq -r --arg key "$key" '.reviewers[] | select(.key == $key) | .model // "opus"' <<< "$config")
+case $model in opus | sonnet) ;; *) echo "::error::The reviewer $key has an unknown model: $model" >&2; exit 1 ;; esac
+mapfile -t covers < <(jq -r --arg key "$key" '.reviewers[] | select(.key == $key) | .covers // [] | .[]' <<< "$config")
 # The same method for all, then the subject: what is true for every project, then what is special here. All as they are on the main
 # branches and given here whole, not left for Claude to open or not.
 text() { [ ! -f "$1" ] || awk 'NR == 1 && !/^---$/ { plain = 1 } plain || n > 1; /^---$/ { n++ }' "$1"; }
@@ -21,7 +25,14 @@ lessons=
 for file in "$here/lessons.md" "$project/.claude/skills/my-review-pr/LESSONS.md" "$project/.claude/skills/my-review-$key/LESSONS.md"; do
   [ ! -f "$file" ] || lessons+="$(cat "$file")"$'\n\n'
 done
-# One answer for each line of the subject's checklist, none left out.
+for other in "${covers[@]}"; do
+  more=$(text "$here/subjects/$other.md")$'\n\n'$(text "$project/.claude/skills/my-review-$other/SKILL.md")
+  [ -n "${more//[[:space:]]/}" ] || { echo "::error::The reviewer $key covers $other, which has no text" >&2; exit 1; }
+  title+=" and $(jq -r --arg key "$other" '.reviewers[] | select(.key == $key) | .title' <<< "$config")"
+  own+=$'\n\n'"$more"
+  [ ! -f "$project/.claude/skills/my-review-$other/LESSONS.md" ] || lessons+="$(cat "$project/.claude/skills/my-review-$other/LESSONS.md")"$'\n\n'
+done
+# One answer for each line of the checklists, none left out.
 lines=$(sed -n 's/^| `\([a-z_]*\)` |.*/\1/p' <<< "$shared"$'\n'"$own" | jq -Rnc '[inputs] | unique')
 [ "$lines" != '[]' ] || { echo "::error::The reviewer $key has no checklist" >&2; exit 1; }
 schema=$(jq -c --argjson lines "$lines" '.properties.checklist += {required: $lines, properties: ($lines | map({key: ., value: {type: "string"}}) | from_entries)}' "$here/schema.json")
@@ -29,7 +40,7 @@ cd "$1"
 
 ask() {
   local result
-  result=$(claude -p "You are the reviewer of one subject: $title. Review the change in the current folder. Follow every step of the method, for your subject.
+  result=$(claude -p "You are the reviewer of $([ "${#covers[@]}" = 0 ] && echo "one subject" || echo "these subjects"): $title. Review the change in the current folder. Follow every step of the method, for your subject.
 
 # The method
 
@@ -47,7 +58,7 @@ $own
 
 $lessons" \
     --restricted --safe-mode --strict-mcp-config --tools Read,Grep,Glob \
-    --model opus --effort medium --no-session-persistence \
+    --model "$model" --effort medium --no-session-persistence \
     --output-format json --json-schema "$schema" < /dev/null) || true
   # What it used, to see which reviewers cost the most. Never the whole answer in the log: only what went wrong.
   # "New" is read for the first time, "again" is what each step reads once more, which counts about ten times less. The value at the API's

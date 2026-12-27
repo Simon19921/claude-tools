@@ -67,6 +67,7 @@ jobs:
       review: ${{ steps.pr.outputs.review }}
       plan: ${{ steps.plan.outputs.plan }}
       run: ${{ steps.plan.outputs.run }}
+      full: ${{ steps.pr.outputs.full }}
     steps:
       - name: Find the pull request
         id: pr
@@ -78,7 +79,9 @@ jobs:
           gh api "repos/$REPO/pulls/$NUMBER" > pr.json
           head=$(jq -r .head.sha pr.json)
           review=$(jq -r '.state == "open" and ((.draft | not) or env.DRY_RUN == "true") and .base.ref == env.BRANCH and .head.repo.full_name == env.REPO' pr.json)
-          { echo "number=$NUMBER"; echo "head=$head"; echo "review=$review"; } >> "$GITHUB_OUTPUT"
+          # The label full-review: every reviewer, as if the project asked for no lighter review.
+          full=$(jq -r 'any(.labels[]?; .name == "full-review")' pr.json)
+          { echo "number=$NUMBER"; echo "head=$head"; echo "review=$review"; echo "full=$full"; } >> "$GITHUB_OUTPUT"
           if [ "$review" != true ]; then
             echo "Not reviewed: closed, a draft, from a fork, or not to $BRANCH." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -104,11 +107,12 @@ jobs:
         if: steps.pr.outputs.review == 'true'
         env:
           HEAD: ${{ steps.pr.outputs.head }}
+          FULL_REVIEW: ${{ steps.pr.outputs.full }}
         run: |
           set -euo pipefail
           plan=$(bash tools/review/plan.sh)
           { echo "plan=$plan"; echo "run=$(jq -c .run <<< "$plan")"; } >> "$GITHUB_OUTPUT"
-          jq -r '"Asked: \(.run | join(", "))\n\nApproval kept: \(.kept | map(.key) | join(", "))\n"' <<< "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r 'if .skipped then "Nobody asked: only files that the settings leave out (skip).\n" else "Asked: \(.run | join(", "))\n\nApproval kept: \(.kept | map(.key) | join(", "))\n" end' <<< "$plan" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # One for each subject, side by side. Reads only: this job has no right to write anything on GitHub.
   review:
@@ -132,6 +136,7 @@ jobs:
       NUMBER: ${{ needs.start.outputs.number }}
       HEAD: ${{ needs.start.outputs.head }}
       REVIEWER: ${{ matrix.reviewer }}
+      FULL_REVIEW: ${{ needs.start.outputs.full }}
     steps:
       - uses: actions/checkout@v7
         with:

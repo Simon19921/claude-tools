@@ -15,7 +15,7 @@ Independent Claudes read each pull request, one for each subject it touches, and
 - **Shared, here:** the method (`review/method.md`), 11 subjects (`review/subjects/`), what earlier reviews taught (`review/lessons.md`), which files call which reviewer (`review/default.json`), and the scripts.
 - **In each project:** two small workflow files that call this repo, and only if needed, what is special there.
 - **What runs is never the pull request's own version:** the scripts come from `main` here, the project's settings and rules from its own `main`.
-- **To use less of the owner's plan** (their choices, 2026-12-26): Opus at medium effort; a review starts 3 minutes after the last push; an approval is kept while nothing of its subject changes; after a usage limit, waiting reviews are asked again one at a time.
+- **To use less of the owner's plan** (their choices, 2026-12-26 and 2026-12-27): Opus at medium effort unless a project names Sonnet; a review starts 3 minutes after the last push; an approval is kept while nothing of its subject changes; after a usage limit, waiting reviews are asked again one at a time, and once a day after 3 tries; a project can ask for lighter reviews (below).
 - **A change here acts on every project at once,** and this code is given their Claude token. Nobody but the owner should be able to push here.
 
 ### Add them to a project
@@ -50,6 +50,15 @@ Minutes are counted in the project that calls: free if it is public. In a privat
 - `pictures`: where the project's CI keeps pictures of its screens (an artifact of PNG files; `*` in its name for several).
 - `places`: a pattern of the folders and files the project knows. Anything elsewhere calls every reviewer.
 - `words_in`, `words_not_in`, `tests`: see `review/default.json`.
+
+**Lighter reviews** (owner's choice, 2026-12-27), each one off unless the project asks for it:
+
+- `skip`: a pattern. A change whose every file matches it gets no reviewer: the status is written "approved" without one. It can never cover `CLAUDE.md`, `.claude/`, workflows or these settings (`check.sh` refuses it). A reviewer that last asked for changes is still asked.
+- `main_only: true`, in a reviewer: it looks only in a review of `main` (the project's own skill), never at a pull request. `results` can't be.
+- `model`: `opus` (when not given) or `sonnet`.
+- `covers`, in a reviewer: the subjects it also answers for on pull requests, with their texts and lessons. Each one must be `main_only`.
+- `new_files`: the reviewers that a file in an unknown place calls, beside `results`. Without it: all of them.
+- The label **`full-review`** on a pull request: every reviewer, as if none of these were set. The project's start workflow must also start on that label (see the template).
 
 The lessons that recent reviews proposed: `bash review/lessons.sh <owner/repo> <project folder>`. Check a project's settings: `bash review/check.sh <project folder>`.
 

@@ -61,6 +61,43 @@ is "and each one must read the whole change" "$(bash "$here/select.sh" files "$w
 is "each reviewer gets the files of its subject" "$(bash "$here/select.sh" files "$claude" "$screen" saved-data)" src/storage/slots.ts
 is "and those with one of its words" "$(bash "$here/select.sh" files "$screen" "$words" saved-data)" apps/web/src/lib/zoom.ts
 
+# --- Lighter reviews: what the project leaves out ---
+light=$tmp/light
+git init -q -b main "$light"
+lg() { git -C "$light" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+lput() { mkdir -p "$light/$(dirname "$1")"; printf '%s\n' "$2" >> "$light/$1"; }
+lsave() { lg add -A; lg commit -qm x; lg rev-parse HEAD; }
+mkdir -p "$light/.github"
+echo '{"skip": "^docs/(?!DECISIONS)|^README\\.md$", "new_files": ["security"], "reviewers": [{"key": "security"}, {"key": "screens", "main_only": true}, {"key": "results", "model": "sonnet", "covers": ["rules"]}, {"key": "rules", "main_only": true}]}' > "$light/.github/claude-review.json"
+lput README.md a; lput src/a.tsx '<p>'; lbase=$(lsave)
+lg update-ref refs/remotes/origin/main "$lbase"; lg remote add origin "$light"; lg checkout -qb work
+lpick() { PROJECT=$light bash "$here/select.sh" pick "$1" "$2"; }
+lput docs/GUIDE.md b; lput README.md b; ldocs=$(lsave)
+is "only files to skip: nobody" "$(lpick "$lbase" "$ldocs")" '[]'
+is "and it says so" "$(PROJECT=$light bash "$here/select.sh" skipped "$lbase" "$ldocs")" true
+is "the label full-review: as without lighter reviews" "$(FULL_REVIEW=true lpick "$lbase" "$ldocs")" '["results","rules"]'
+lput docs/DECISIONS.md c; ldec=$(lsave)
+is "a document the skip doesn't cover is read" "$(lpick "$ldocs" "$ldec")" '["results"]'
+lput src/a.tsx '<b className="x">'; lscreen=$(lsave)
+is "a reviewer of main only is not asked on a pull request" "$(lpick "$ldec" "$lscreen")" '["results"]'
+is "but it is with the label" "$(FULL_REVIEW=true lpick "$ldec" "$lscreen" | jq -c 'index("screens") != null')" true
+lput newthing/engine.zig a; lnew=$(lsave)
+is "a new folder: only those of new_files, and the one that reads everything" "$(lpick "$lscreen" "$lnew")" '["security","results"]'
+is "an empty change is never skipped" "$(PROJECT=$light bash "$here/select.sh" skipped "$lnew" "$lnew")" false
+export HEAD=$ldocs
+is "the plan says skipped" "$(PROJECT=$light bash "$here/plan.sh" 2> /dev/null)" '{"run":[],"kept":[],"skipped":true}'
+jq -n '[{context: "Claude review / results", state: "failure", creator: {login: "github-actions[bot]"}}]' > "$tmp/statuses/$ldocs"
+is "a reviewer that asked for changes is asked again, documents or not" "$(PROJECT=$light bash "$here/plan.sh" 2> /dev/null)" '{"run":["results"],"kept":[]}'
+rm -f "$tmp"/statuses/*
+fault() { cp "$light/.github/claude-review.json" "$tmp/l.json"; jq "$1" "$tmp/l.json" > "$light/.github/claude-review.json"; bash "$here/check.sh" "$light" 2> /dev/null | grep -c "$2" || true; cp "$tmp/l.json" "$light/.github/claude-review.json"; }
+is "the one that reads everything can't be left to main" "$(fault '.reviewers[2].main_only = true' 'results: it must look')" 1
+is "a covered subject must be left to main" "$(fault '.reviewers[3].main_only = false' 'must then be main_only')" 1
+is "a skip that would pass instructions for Claude is a fault" "$(fault '.skip = "\\.md$"' 'skip: CLAUDE.md would go in')" 1
+is "a skip that would pass a workflow is a fault" "$(fault '.skip = "^\\.github/"' 'workflows/x.yml would go in')" 1
+is "an unknown model is a fault" "$(fault '.reviewers[0].model = "gpt"' 'unknown model')" 1
+is "new_files names a reviewer" "$(fault '.new_files = ["cook"]' 'cook is not a reviewer')" 1
+export HEAD=$new
+
 # --- A project's own settings ---
 own=$tmp/own; mkdir -p "$own/.github" "$own/.claude/skills/my-review-food"
 echo '{"about": "A test.", "reviewers": [{"key": "results"}, {"key": "tests", "files": "^t/"}, {"key": "food", "title": "Food", "files": "food"}]}' > "$own/.github/claude-review.json"
@@ -161,6 +198,15 @@ is "an approval with every file read is passed on" "$(ask | jq -r .verdict)" app
 is "method, project, shared text, own text and lessons are all given" "$(for w in '^# Review a change' ABOUT-IT '^# Tests and checks' OWN-TEXT OWN-LESSON; do grep -c "$w" "$tmp/asked"; done | xargs)" "1 1 1 1 1"
 is "the header of a skill isn't" "$(grep -c HIDDEN "$tmp/asked" || true)" 0
 is "both checklists must be answered" "$(grep '"checklist"' "$tmp/asked" | jq -c '.properties.checklist.required | [index("own_line"), index("weakened")] | all(. != null)')" true
+is "Opus unless the project says otherwise" "$(grep -A1 -- '--model' "$tmp/asked" | tail -1)" opus
+echo '{"reviewers": [{"key": "results", "model": "sonnet", "covers": ["rules"]}, {"key": "rules", "main_only": true}, {"key": "tests"}]}' > "$own/.github/claude-review.json"
+mkdir -p "$own/.claude/skills/my-review-rules"; printf '%s\n' 'RULES-OWN' '| `rules_own` | x |' > "$own/.claude/skills/my-review-rules/SKILL.md"; echo RULES-LESSON > "$own/.claude/skills/my-review-rules/LESSONS.md"
+covered() { PROJECT=$own bash "$here/review.sh" "$tmp/work" results 2> /dev/null || echo refused; }
+covered > /dev/null
+is "a reviewer on Sonnet" "$(grep -A1 -- '--model' "$tmp/asked" | tail -1)" sonnet
+is "it is given the texts and lessons of what it covers" "$(for w in '^# Right results' '^# Owner.s rules' RULES-OWN RULES-LESSON 'and Owner.s rules and documents'; do grep -c "$w" "$tmp/asked"; done | xargs)" "1 1 1 1 1"
+is "and must answer both checklists" "$(grep '"checklist"' "$tmp/asked" | jq -c '.properties.checklist.required | [index("right_result"), index("docs_true"), index("rules_own")] | all(. != null)')" true
+echo '{"about": "ABOUT-IT", "reviewers": [{"key": "results"}, {"key": "tests"}]}' > "$own/.github/claude-review.json"
 reads "not read"
 is "an approval with a file left out is refused" "$(ask)" refused
 echo '{"is_error": true, "result": "limit"}' > "$tmp/claude-answer"
@@ -197,7 +243,12 @@ for broken in '' 'not json' '[]' '"approve"' '{"verdict":"approve"}' '{"verdict"
 done
 rm "$answers"/*; verdict
 is "nobody answers" "$final" "error Claude approval"
-for broken in '' null '{}' '{"run":[],"kept":[]}'; do PLAN=$broken verdict; is "the plan is '$broken'" "$final" "error Claude approval"; done
+for broken in '' null '{}' '{"run":[],"kept":[]}' '{"run":[],"kept":[],"skipped":false}'; do PLAN=$broken verdict; is "the plan is '$broken'" "$final" "error Claude approval"; done
+PLAN='{"run":[],"kept":[],"skipped":true}' verdict
+is "only files to skip: approved without a reviewer" "$final" "success Claude approval"
+is "and it says why on the pull request" "$(grep -c 'Approved without a review' "$tmp/body")" 1
+PLAN='{"run":["results"],"kept":[],"skipped":true}' verdict
+is "skipped, but someone still had to answer: not approved" "$final" "error Claude approval"
 PLAN='{"run":[],"kept":[{"key":"screens","commit":"def4567890"}]}' verdict
 is "all kept from an earlier commit" "$final" "success Claude approval"
 is "and written on this one" "$(grep -c 'success Claude review / screens' "$tmp/sent")" 1
@@ -237,6 +288,8 @@ two; is "no answer in time: the other waits too" "$(again completed)" "asked 1"
 two; answer late-answer success; : > "$tmp/late"; is "the answer comes later: the old mark is not taken for it" "$(AGAIN_WAIT=20 again completed)" "asked 1 asked 5"
 two; jq -s '.[0] + [range(8) as $i | .[1][0]]' "$tmp/statuses/abc" <(mark pending 200 x; cat "$tmp/statuses/x") > "$tmp/u" && mv "$tmp/u" "$tmp/statuses/abc"
 is "the first failed 8 times: it holds the other back no longer" "$(again completed)" "asked 5"
+two; jq -s '.[0] + [range(3) as $i | .[1][0]]' "$tmp/statuses/abc" <(mark pending 200 x; cat "$tmp/statuses/x") > "$tmp/u" && mv "$tmp/u" "$tmp/statuses/abc"
+is "after 3 tries already: once a day" "$(again completed)" "asked 5"
 # The list gets old while the first one is read.
 two; answer answer.abc success; pulls "$(pr 1 abc)" "$(pr 5 new 1)" > "$tmp/meanwhile"
 is "the second was pushed to meanwhile: its own review is not cut short" "$(again completed)" "asked 1"
