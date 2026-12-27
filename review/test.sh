@@ -257,14 +257,18 @@ is "all kept from an earlier commit" "$final" "success Claude approval"
 is "and written on this one" "$(grep -c 'success Claude review / screens' "$tmp/sent")" 1
 # The status signed by the app: on a full approval only, before the other one, and nothing is approved without it.
 export GH_TOKEN=workflow SIGNED_STATUS='Signed approval' SIGN_TOKEN=app
-signed() { grep -c 'Signed approval' "$tmp/sent" || true; }
+signed() { grep -c 'success Signed approval' "$tmp/sent" || true; }
 answer screens approve; answer results approve; verdict
 is "signed, then approved" "$(grep -oE '^success (Signed|Claude) approval' "$tmp/sent" | xargs)$code" "success Signed approval success Claude approval0"
 answer screens request_changes "$(finding true)"; verdict; is "changes requested: not signed" "$(signed) $final" "0 failure Claude approval"
+is "and an earlier signature of this commit is taken back" "$(grep -c '^failure Signed approval' "$tmp/sent")" 1
+SIGN_TOKEN=other verdict; is "changes requested still counts when the app is refused" "$final$code" "failure Claude approval0"
 rm "$answers/screens.json"; verdict; is "one gives no answer: not signed" "$(signed) $final" "0 error Claude approval"
+is "and taken back too" "$(grep -c '^error Signed approval' "$tmp/sent")" 1
 answer screens approve
 SIGN_TOKEN='' verdict; is "the app gave no token: not approved, asked again" "$(signed) $final$code" "0 error Claude approval1"
 SIGN_TOKEN=other verdict; is "the app is refused: not approved, asked again" "$(signed) $final$code" "0 error Claude approval1"
+is "what the reviewers said is posted all the same" "$(grep -c 'Approved, but not signed yet' "$tmp/body")" 1
 is "and the reviewers' approvals are kept for the next try" "$(grep -c '^success Claude review /' "$tmp/sent")" 2
 PLAN='{"run":[],"kept":[],"skipped":true}' verdict; is "only files to skip: signed too" "$(grep -oE '^success (Signed|Claude) approval' "$tmp/sent" | xargs)$code" "success Signed approval success Claude approval0"
 PLAN='{"run":[],"kept":[],"skipped":true}' SIGN_TOKEN='' verdict; is "and not approved if the app can't sign" "$(signed) $final$code" "0 error Claude approval1"

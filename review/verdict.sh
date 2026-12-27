@@ -35,7 +35,16 @@ sign() { # <description>
   if [ -n "${SIGN_TOKEN:-}" ] && GH_TOKEN=$SIGN_TOKEN status "$SIGNED_STATUS" success "$1"; then return 0; fi
   status "$STATUS" error "Approved, but the app could not sign it. Tried again by itself"
   echo "::error::The GitHub app could not write $SIGNED_STATUS: its key, or its right to write commit statuses"
+  # What the reviewers noted is posted now: the next try keeps their approvals and doesn't have their words any more.
+  [ -z "${body:-}" ] || review COMMENT "**Approved, but not signed yet:** the GitHub app could not write its status. [What happened]($RUN_URL). Tried again by itself.
+
+$body"
   exit 1
+}
+# Not approved: a signed yes from an earlier reading of the same commit must not stay.
+unsign() { # <state> <description>
+  if [ -z "${SIGNED_STATUS:-}" ] || [ -z "${SIGN_TOKEN:-}" ]; then return 0; fi
+  GH_TOKEN=$SIGN_TOKEN status "$SIGNED_STATUS" "$1" "$2" || echo "::warning::The GitHub app could not write $SIGNED_STATUS"
 }
 
 # The plan itself must be there: without it nobody knows who had to look.
@@ -106,6 +115,7 @@ jq -r --arg head "$HEAD" '.kept[] | select(.commit != $head) | "\(.key) \(.commi
   while read -r key commit; do status "Claude review / $key" success "Approved on $commit, nothing of its subject changed since"; done
 
 if [ "$changes" -gt 0 ]; then
+  unsign failure "Changes requested"
   # The review first: if it can't be posted, the status stays "being read" and the review is asked for again.
   review REQUEST_CHANGES "**Changes requested by Claude**
 
@@ -114,6 +124,7 @@ $body"
   jq -r '.[] | select(.said == "changes") | .key' "$all" | while read -r key; do status "Claude review / $key" failure "Changes requested"; done
   status "$STATUS" failure "Changes requested: $(titles changes)"
 elif [ "$missing" -gt 0 ]; then
+  unsign error "No answer yet"
   # What was said is posted now: the next try asks only the ones that are missing. Otherwise said once for each commit.
   said=$(gh api "repos/$REPO/pulls/$NUMBER/reviews?per_page=100" |
     jq --arg head "$HEAD" 'any(.[]; (.user.login | IN("second-look-reviewer[bot]", "github-actions[bot]")) and .commit_id == $head and (.body | startswith("**Review not finished:**")))')
