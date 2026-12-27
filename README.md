@@ -4,9 +4,9 @@ What Claude uses in all of my projects, kept in one place: a fix here reaches ev
 
 | Part | State |
 | --- | --- |
-| The reviewers of pull requests (`review/`) | Tried for real on the kitchen app; in the idle game; the kitchen app switches next |
+| The reviewers of pull requests (`review/`) | In use on the kitchen app since 2026-12-27. Added to the idle game, not yet seen running there |
 | The general instructions for Claude (`shared/CLAUDE.md`) | In use |
-| General skills and agents, as a Claude plugin (`plugins/my/`) | Built. The kitchen app keeps its own versions until it has switched |
+| General skills and agents, as a Claude plugin (`plugins/my/`) | In use. The kitchen app keeps its own versions of the ones that know it |
 
 ## The reviewers
 
